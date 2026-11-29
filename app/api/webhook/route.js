@@ -9,6 +9,7 @@ import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
 import { catalogAskByAi, dropImagePromises } from "@/lib/imageAsk";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
+import { contactAskEvery, contactAskDue, cadenceContactAsk } from "@/lib/contactCadence";
 import { sizeAdviceFor, sizeAdviceNote, fixSizeInMessages } from "@/lib/sizeByWeight";
 import { ruleRows, pickRewrites, applyRewritesToTexts, rewriteTurnNote } from "@/lib/customerRewrite";
 import { orderByCustomerSequence } from "@/lib/replyOrder";
@@ -2037,6 +2038,13 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       contactAskAdded = true;
     }
   }
+  // Khách THẬT SỰ vừa đưa SĐT/địa chỉ ở lượt này? (chữ khách vừa nhắn hoặc ảnh chụp) — KHÔNG tính việc AI chép lại thông tin đã lưu trong customer_info.
+  // Lỗi 28/11/2026: trước đây skipAskClean bật hễ AI có điền customer_info → từ khi khách đưa địa chỉ, bộ lọc chống hỏi lặp tắt hết các lượt sau → bot xin SĐT liên tục.
+  const gaveContactThisTurn =
+    !!phoneNow ||
+    phoneInTexts(currentTexts) ||
+    addressInTexts(currentTexts, verified?.address, { requireClearSignal: aiIsTrusted, ruleOff: aiSaysNoAddress }) ||
+    (customerImages.length > 0 && replaceDraft);
   // Khách hẹn gửi sau: giữ câu đáp lịch sự của AI, bỏ mọi câu xin lại SĐT/địa chỉ; AI chỉ toàn câu xin → thay bằng 1 câu đáp ngắn
   if (deferNow.defer && !forcedSummary && !ladderSent && !basicSent && !images.length) {
     const before = messages;
@@ -2068,6 +2076,28 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       messages = soft.messages;
     }
   }
+  // XIN SĐT / ĐỊA CHỈ CÒN THIẾU THEO NHỊP (lib/contactCadence.js): sau khi bot đã xin 1 lần, khách hỏi tiếp / lo lắng / phân vân thì bot chỉ tư vấn (bộ lọc chống hỏi lặp lo việc đó).
+  // Nhưng khách nhắn qua lại mãi mà chưa đưa nốt → sau khoảng 4 lần bot trả lời kể từ lần xin gần nhất, bot thêm đúng 1 câu xin phần còn thiếu (không chờ tin nhắn bồi).
+  let cadenceAskAdded = false;
+  if (
+    contactAskEvery() > 0 && !forcedSummary && !ladderSent && !basicSent && !contactAskAdded && !images.length && (messages || []).length &&
+    !deferNow.defer && !hesitateNow.hesitating && (!attrMode || attributesComplete(attrNow)) && !gaveContactThisTurn && !repeatNote &&
+    !isWorryText(currentTexts.join(" ")) && !(attrMode && attrNow.list.some((x) => x.undecided?.length))
+  ) {
+    const hasPhoneC = !!String(mergedInfo.phone || "").trim();
+    const hasAddrC = !!String(mergedInfo.address || "").trim();
+    if ((!hasPhoneC || !hasAddrC) && contactAskDue(attrHistory)) {
+      const recentBotC = history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "");
+      const trC = pronounsFrom(recentBotC.slice().reverse().join("\n"), custTextNewest());
+      const askC = cadenceContactAsk({ havePhone: hasPhoneC, haveAddress: hasAddrC, kh: trC.kh, tu: trC.tu, neutral: notesForbidPronouns(currentProduct?.notes), avoid: recentBotC });
+      if (askC) {
+        const kept = dropAsksForDeferred(messages, new Set(["so dien thoai", "dia chi"]));
+        messages = kept.length >= 2 ? [...kept.slice(0, -1), `${kept[kept.length - 1].replace(/\s+$/, "")} ${askC}`] : [...kept, askC];
+        cadenceAskAdded = true;
+        console.log(`Đã ~${contactAskEvery()} lần bot trả lời mà còn thiếu ${!hasPhoneC && !hasAddrC ? "SĐT + địa chỉ" : !hasPhoneC ? "SĐT" : "địa chỉ"} → thêm 1 câu xin:`, askC);
+      }
+    }
+  }
   // CHỐT CHẶN: khách đã đủ SĐT + địa chỉ, AI vừa tư vấn nốt chiều dài/size theo số đo nhưng không còn câu hỏi nào → thêm 1 câu xin chốt để đơn không đứng yên
   let adviceConfirmAdded = false;
   if (attrMode && !forcedSummary && !ladderSent && !basicSent && !images.length && (messages || []).length && !deferNow.defer && !hesitateNow.hesitating) {
@@ -2087,7 +2117,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       adviceConfirmAdded = true;
     }
   }
-  return { messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || adviceConfirmAdded || !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim())), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
+  return { messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || cadenceAskAdded || adviceConfirmAdded || (gaveContactThisTurn && !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim()))), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
 }
 
 /** Nhờ AI viết lại tin trả lời, bắt buộc nói giá trị (chiều dài, size...) mà khách đã đưa đủ số đo nhưng tin nháp chưa nói. */

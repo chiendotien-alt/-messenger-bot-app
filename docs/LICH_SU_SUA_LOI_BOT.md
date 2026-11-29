@@ -597,3 +597,19 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Dùng chung cho mọi sản phẩm: bot chỉ dặn CÁCH trả lời, nội dung lấy từ Nội dung / Lưu ý của chính sản phẩm khách đang hỏi; sản phẩm chưa ghi chính sách thì bot không hứa thêm.
 - Test: `tests/repeatConcern.test.mjs` (5 test), gồm đúng đoạn chat vải và ship của khách (đếm 1→2→3→4).
 
+## 43. Khách đã đưa địa chỉ mà chưa có SĐT: bot xin SĐT liên tục; khách phân vân màu thì bot "cần thì nhắn em" (28/11/2026)
+
+- Hiện tượng: khách đưa địa chỉ, bot xin SĐT (đúng). Sau đó khách đổi size ("Em gửi cho c cỡ M"), lo dáng người ("Bụng to mông to") → bot trả lời xong lại xin SĐT. Khách "đang phân vân màu trắng vs màu kem" → bot tư vấn xong kết "chị cứ thong thả chọn, cần em tư vấn thêm thì nhắn em nha" (nghe như đuổi khách). Chủ shop muốn: xin đúng 1 lần rồi chỉ tư vấn, việc xin lại do tin nhắn bồi lo; không spam; nhưng cũng đừng để mãi mà thiếu → sau ~4 lần bot trả lời thì tự xin lại 1 câu, không chờ bồi; khách phân vân thì tư vấn để khách chọn màu.
+- Nguyên nhân:
+  1. `skipAskClean` (route.js) bật hễ AI có điền SĐT/địa chỉ vào `customer_info` ở lượt đó. AI chép lại địa chỉ đã lưu ở mọi lượt sau → từ khi khách đưa địa chỉ, bộ lọc chống hỏi lặp bị tắt hết → câu xin SĐT lọt qua mỗi lượt.
+  2. `isWorryText` (replyDedupe.js) chỉ nhận lo dáng người khi có động từ ("bụng to mặc được không"); "Bụng to mông to" không được nhận nên luật "lo lắng thì chỉ trấn an, không xin gì thêm" không chạy.
+  3. Lời dặn khi khách phân vân màu (attributes.js) bảo AI "kết bằng câu mở nhẹ nhàng cho khách thong thả (vd chị cứ thong thả chọn, cần em tư vấn thêm thì nhắn em nha), KHÔNG kết thúc bằng câu hỏi bắt khách chốt"; chốt chặn `softenPushyChoice` còn cố tình GIỮ các câu kiểu đó và dùng chính câu đó làm câu thay thế; tin bồi khi phân vân cũng kết "Cần em tư vấn thêm thì chị cứ nhắn em nha".
+- Đã sửa:
+  - `app/api/webhook/route.js`: `gaveContactThisTurn` (khách THẬT SỰ vừa đưa SĐT/địa chỉ bằng chữ hoặc ảnh ở lượt này) — `skipAskClean` chỉ bật khi có cái này, không còn bật chỉ vì AI chép lại thông tin đã lưu. Thêm khối "xin theo nhịp" (`cadenceAskAdded`).
+  - `lib/contactCadence.js` (file mới): `repliesSinceContactAsk` đếm số lượt bot đã đáp kể từ lần xin SĐT/địa chỉ gần nhất (tin bồi cũng tính là một lần xin, mỗi cụm tin khách liên tiếp có bot đáp = 1 lượt); `contactAskDue` đến lần thứ 4 (đổi bằng biến môi trường `CONTACT_ASK_EVERY`, 0 = tắt) thì bot bỏ câu xin của AI và thêm đúng 1 câu xin phần còn thiếu (`cadenceContactAsk`, đổi cách nói so với tin gần đây), rồi đếm lại từ đầu. Hoãn sang lượt sau khi: khách đang lo/chê/phân vân/hẹn gửi sau/nhắc lại mối lo, còn thiếu màu/size, hoặc khách vừa đưa SĐT/địa chỉ.
+  - `lib/replyDedupe.js`: `isWorryText` nhận thêm "bụng to", "mông to", "mình hơi mập"... (không cần động từ).
+  - `lib/attributes.js`: lời dặn khi phân vân → "TƯ VẤN ĐỂ KHÁCH CHỐT": nêu ngắn điểm khác nhau, gợi ý MỘT lựa chọn kèm lý do thật, hỏi nhẹ 1 câu nêu đúng lựa chọn đó; cấm câu "cần thì nhắn em"; vẫn không xin SĐT/địa chỉ lượt đó. `softenPushyChoice`: bỏ câu "thong thả / cần em tư vấn thêm thì nhắn em", giữ câu gợi ý đúng 1 màu, bỏ câu hỏi chọn giữa nhiều màu; câu thay thế = "Chị hay mặc tông nào hơn để em gợi ý giúp chị chọn giữa trắng và kem nha?". Tin bồi khi phân vân dùng câu tư vấn tương tự.
+- Chưa sửa (chủ shop dặn bỏ qua): tin "Dạ." trơ trọi sau khi bộ lọc cắt câu hỏi màu; địa chỉ viết tắt ("ph", "ng", "bt") không được nhận; "M" = "mình" bị đọc thành size M.
+- Test: `tests/contactCadence.test.mjs` (7 test, gồm đúng đoạn chat đếm 0→1→2→3 rồi xin lại ở lần 4), `tests/undecidedAdvise.test.mjs` (7 test).
+- Chạy toàn bộ: 574 đạt, 17 lỗi sẵn có (cùng danh sách ở bản gốc), không có lỗi mới. `next build` thành công, quét `no-undef` không báo biến thiếu.
+
