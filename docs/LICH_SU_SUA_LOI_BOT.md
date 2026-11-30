@@ -613,3 +613,64 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Test: `tests/contactCadence.test.mjs` (7 test, gồm đúng đoạn chat đếm 0→1→2→3 rồi xin lại ở lần 4), `tests/undecidedAdvise.test.mjs` (7 test).
 - Chạy toàn bộ: 574 đạt, 17 lỗi sẵn có (cùng danh sách ở bản gốc), không có lỗi mới. `next build` thành công, quét `no-undef` không báo biến thiếu.
 
+## 44. Khách nhắn "M 40" (M = mình), thiếu màu sau khi nhận SĐT, tin bồi cho khách đã chọn đủ nhưng còn lo (29/11/2026)
+
+**Lỗi 1: "M 40" bị đọc là size M**
+- Hiện tượng (khách Nguyen Vuong): shop xin chiều cao cân nặng, khách nhắn "M 40" (= "mình 40kg"). Bot hỏi chiều dài 75/85/92cm rồi xin chiều cao, không báo size S (40kg theo bảng); khách tự sửa "Sai s dài 75".
+- Nguyên nhân: `matchValues` (attributes.js) đọc chữ "M" đứng một mình thành size M khi shop vừa hỏi mục đó → `Size=chosen(M)`; số 40 không có "kg" nên không được nhận là cân nặng → bot tưởng đã chọn size nên nhảy sang hỏi chiều dài.
+- Đã sửa: `lib/mNumber.js` (file mới). `maskPronounM`: chữ "m" đứng trước một con số hoặc trước cao / nặng / eo / bụng / mông / sợ / lo / hơi / rất / muốn / đang là "mình", không tính size M (có chữ size/sz/cỡ ngay trước thì vẫn là size M); gắn vào đầu `matchValues`. `ambiguousMNumber`: tin khách CHỈ là "M" + số không đơn vị trong khoảng 30–99 (vd "M 40", "m40", "M 48 ạ") vừa có thể là 40kg vừa có thể là 1m40 → `route.js` HỎI LẠI theo ý chủ shop: "Dạ chị cho em hỏi M40 là chị cao 1m40 hay nặng 40kg vậy ạ?" (không đoán, không gọi AI nghĩ tiếp; chỉ khi shop đang xin chiều cao/cân nặng).
+- Không đổi: "size M", "M", "sz m", "lấy M", "size M 48kg" vẫn là size M; "M 40kg" là cân nặng; "M 155" là chiều cao.
+
+**Lỗi 2: bot báo "nhận được SĐT rồi" mà không xin màu còn thiếu**
+- Hiện tượng: khách đưa địa chỉ rồi SĐT, còn thiếu màu; bot nói "dạ em nhận được số điện thoại rồi ạ" và dừng; chủ shop phải nhắn tay "Chị lấy chân váy màu nào ạ".
+- Nguyên nhân: khi khách đưa nốt nửa thông tin liên hệ, code chỉ biết thêm câu xin SĐT/địa chỉ còn thiếu, không biết thêm câu xin MÀU/SIZE còn thiếu; câu hỏi màu lại bị bộ lọc chống hỏi lặp chặn (đã hỏi trước đó) và tin bồi chưa kịp chạy.
+- Đã sửa (`route.js`, `attrAskAfterContactAdded`): khi khách VỪA đủ SĐT + địa chỉ ở lượt này mà còn thiếu màu / size / chiều dài (và khách không đang phân vân/lo lắng/hẹn gửi sau) → bot giữ câu "nhận được rồi" và thêm luôn câu hỏi mục còn thiếu bằng câu chủ shop đã cài (`buildAttrAsk`); câu này không bị bộ lọc chống hỏi lặp cắt.
+
+**Lỗi 3: tin bồi cho khách đã chọn đủ nhưng từng lo ngại (khách Nguyễn Hiên)**
+- Hiện tượng: khách chọn xong váy/màu/size, nhắn lo "M sợ to ý", bot trấn an, khách im lặng; tin bồi chỉ xin lại SĐT + địa chỉ; chủ shop phải nhắn tay.
+- Đã sửa: `lib/doubtNudge.js` (file mới) + `lib/nudge.js`: khách đã chọn ĐỦ, chưa có SĐT, từng nhắn lo ngại/băn khoăn SAU KHI shop bắt đầu xin SĐT/địa chỉ → tin bồi = "Chị còn băn khoăn gì không ạ, em lên đơn cho chị nhé!" (không qua AI, đổi cách nói nếu vừa dùng). Chỉ bồi câu này MỘT lần; khách vẫn im thì lần bồi sau quay lại xin SĐT/địa chỉ bình thường. Khách không lo ngại gì thì bồi như cũ.
+
+- Test: `tests/mNumber.test.mjs` (6), `tests/doubtNudge.test.mjs` (6, gồm đúng đoạn chat Nguyễn Hiên chạy qua `composeNudge`), `tests/contactThenAttr.test.mjs` (3).
+- Chạy toàn bộ: 589 đạt, 17 lỗi sẵn có (cùng danh sách ở bản gốc), không có lỗi mới. `next build` thành công, quét `no-undef` không báo biến thiếu.
+- Chưa làm (chủ shop dặn để lại): để AI tự đánh dấu "khách đang băn khoăn"; mở chặn hỏi mục kế tiếp khi khách chỉ không phản đối đề xuất của shop; "1,5m" bị đọc thành size M (đã được sửa một phần: tin có "M" + số không còn thành size M, nhưng "cao 1,5m" riêng lẻ chưa).
+
+
+## 45. Chỉnh thời gian giả gõ: tin đầu 0,75s, tin thứ 2 1,25s, tin lên đơn 2s (30/11/2026)
+
+- Yêu cầu của chủ shop: tin nhắn đầu bot giả gõ 0,75s; nếu có tin thứ 2 thì 1,25s; tin lên đơn giả gõ 2s. (Trước đó: mọi tin đều 1s.)
+- Đã sửa:
+  - `lib/typingDelay.js` (file mới): `typingDelayMs(index, text)` — tin lên đơn (có dòng "SĐT: ...", `looksLikeOrderBlock`) = 2000ms dù là tin thứ mấy; còn lại tin đầu = 750ms, tin thứ 2 trở đi = 1250ms. Cố định, không lệch ngẫu nhiên. Đổi bằng biến môi trường (ms): `TYPING_FIRST_MS`, `TYPING_NEXT_MS`, `TYPING_ORDER_MS`.
+  - `app/api/webhook/route.js` (`sendTexts`): dùng `typingDelayMs`; bỏ các hằng cũ `TYPING_MIN_MS/MAX_MS/PER_CHAR_MS`, `SECOND_MSG_HOLD_MS`, `SECOND_MIN_MS/MAX_MS`, `humanJitter`, `clampMs`. Tin đầu vẫn tính từ lúc bắt đầu "đang gõ" (AI soạn lâu hơn thì gửi ngay khi soạn xong); tin thứ 2 trở đi chờ đủ thời gian rồi mới gửi. Các kiểm tra "khách nhắn thêm thì hủy" giữ nguyên.
+- Câu chốt "Đơn hàng giao trong khoảng 3-4 ngày..." gửi sau bảng đơn tính là tin thứ 2 → 1,25s.
+- Không đổi: tin bồi (nudge), gửi ảnh (600ms giữa các ảnh).
+- Test: `tests/typingDelay.test.mjs` (4 test). Toàn bộ: 543 đạt, 19 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.
+
+## 46. Khách nói chiều dài không có trong bảng (vd 70cm): bot hỏi lại nghe máy móc (30/11/2026)
+
+- Hiện tượng: khách nói 70cm trong khi váy chỉ có 75/85/92cm, bot trả đúng một câu mẫu cứng: "Dạ chiều dài bên em có 75cm, 85cm và 92cm ạ. Ý chị là chọn chiều dài 75cm đúng không chị?" — đọc như đọc bảng, không nhắc gì đến con số khách vừa nói. Chủ shop muốn bớt máy móc.
+- Nguyên nhân: `buildConfirmAsk` (lib/attributes.js) chỉ có 1 khuôn câu cố định (liệt kê cả danh sách + "Ý chị là chọn ... đúng không"), câu hỏi lại là 1 khuôn ngắn duy nhất.
+- Đã sửa (`lib/attributes.js`): vẫn do HỆ THỐNG soạn (không để AI tự chốt, không ghi nhận số lạ vào đơn — luật cũ giữ nguyên), nhưng nói như người thật: nhắc ĐÚNG con số khách nói, báo là chưa có, đưa số gần nhất rồi hỏi lấy số đó nhé. Ví dụ:
+  - "Dạ 70cm thì bên em chưa có ạ, gần nhất là 75cm. Chị lấy chiều dài 75cm nha chị?"
+  - "Chị ơi 83cm thì em chưa có, 85cm là gần nhất thôi ạ. Chị lấy chiều dài 85cm nhé?"
+  - "Dạ 70cm bên em chưa có chị ơi, bên em có 75cm, 85cm và 92cm ạ. Chị lấy chiều dài 75cm cho gần nhất nha?"
+  - Có 3 kiểu nói, xoay theo con số khách đưa (cùng số thì cùng kiểu). Khách chưa trả lời mà phải hỏi lại (tin bồi...) thì đổi sang kiểu khác, cuối cùng là câu ngắn "Vậy chị lấy chiều dài 75cm nha chị?", hết kiểu thì không hỏi nữa (không lặp nguyên văn). Khách nhắn số trần "83" thì ghi "83cm". Sản phẩm cấm xưng hô dùng "shop/mình".
+  - Tên thuộc tính ("chiều dài") phải nằm trong CÂU HỎI (câu có dấu ?): hệ thống chỉ biết khách đang trả lời về mục nào khi câu hỏi có tên mục (`askedAttrSet`). Nhờ vậy khách trả trơn "85", "không, 85" vẫn được hiểu là chọn chiều dài 85cm; "ok / đúng rồi" chốt đúng số đã hỏi.
+  - Dặn AI (`needText`, trường hợp chờ xác nhận): bỏ câu mẫu "Ý khách là chọn ... đúng không?", thay bằng dặn nói tự nhiên.
+- Không đổi: cách nhận ra số ngoài bảng (`offeredOutOfList`), việc chưa xin SĐT/địa chỉ và chưa lên đơn cho tới khi khách xác nhận giá trị hợp lệ.
+- Test: `tests/confirmAskRepeat.test.mjs` viết lại (8 test, gồm mọi kiểu câu × mọi kiểu khách trả lời "85" / "không, 85" / "85cm" / "đúng rồi"), `tests/attributes.test.mjs` sửa câu mẫu theo hàm. Toàn bộ: 547 đạt, 19 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.
+- Chưa làm (cùng kiểu máy móc, chủ shop chưa yêu cầu): câu hỏi "M40 là chị cao 1m40 hay nặng 40kg" (`mNumberClarifyAsk`), các câu xin SĐT/địa chỉ cố định.
+
+## 47. Khách nói chiều dài không có trong bảng mà CHƯA cho chiều cao: bot phải xin chiều cao để chọn giúp (30/11/2026)
+
+- Yêu cầu của chủ shop (nối tiếp mục #46): khách nói số lạ (vd 70cm) mà chưa cho chiều cao thì bot xin chiều cao để chọn chiều dài, không chỉ đoán "số gần nhất".
+- Cách hoạt động (`lib/attributes.js`):
+  - Khi khách nói số ngoài bảng cho mục chọn THEO số đo (cách chọn có "theo chiều cao" / "cân nặng") mà khách CHƯA đưa số đo đó → ghi `pending.noBodyYet = true`. Bot xin đúng số đo còn thiếu (`bodyToAsk`: chiều cao / cân nặng / cả hai, mục "cặp" mà khách mới nói một nửa thì xin nốt nửa còn lại), có nhắc con số khách nói. Ví dụ:
+    - "Dạ 70cm thì bên em chưa có ạ. Chị cho em xin chiều cao để em chọn chiều dài vừa nhất cho chị nha?"
+    - "Chị ơi 70cm bên em chưa có, bên em có 75cm, 85cm và 92cm ạ. Chị cho em xin chiều cao để em tư vấn chiều dài hợp nhất nha?"
+    - Có 3 kiểu + câu ngắn "Chị cho em xin chiều cao nha chị?", hỏi lại thì đổi kiểu, hết thì thôi (như #46).
+  - Khách ĐÃ cho chiều cao từ trước, hoặc mục chiều dài không chọn theo số đo → giữ cách cũ (hỏi số gần nhất, "Chị lấy chiều dài 75cm nha chị?").
+  - Khách đưa chiều cao sau đó (1m60, "mình cao 1m6", 160...) → bỏ số lạ 70cm, mục chuyển sang trạng thái "đã có số đo" để AI tư vấn chiều dài hợp theo cách chọn của shop; không tự chốt gì thay khách.
+  - Khách nhắn "ok / dạ / đúng rồi" ngay sau câu xin chiều cao → KHÔNG chốt 75cm (bot chưa gợi ý số nào). Nhưng nếu câu hỏi gần nhất của shop đã hỏi lấy đúng 1 số gần nhất (câu kiểu cũ) thì "ok/đúng" vẫn chốt số đó như trước.
+  - Khách chọn thẳng giá trị có trong bảng ("85", "85cm", "không, 85") → nhận bình thường.
+  - Dặn AI (`needText`) có nhánh riêng cho trường hợp này; `app/api/webhook/route.js` và tin bồi (`buildAttrAsk`) truyền số đo khách đã cho vào `buildConfirmAsk`.
+- Test: `tests/confirmNeedHeight.test.mjs` (9 test). Toàn bộ: 556 đạt, 19 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.

@@ -19,7 +19,7 @@ const base = [
   { from: "bot", text: "Dạ chị chọn size S, thế chị cao tầm mét mấy ạ?" },
 ];
 const by = (st, name) => st.list.find((x) => x.attr.name === name);
-const askText = "Dạ chiều dài bên em có 75cm, 85cm và 92cm ạ. Ý chị là chọn chiều dài 75cm đúng không chị?";
+const askText = buildConfirmAsk({ attr: { name: "Chiều dài", values: ["75cm", "85cm", "92cm"] }, pending: { raw: "70cm", suggested: "75cm" }, picked: [] }, { kh: "chị", tu: "em" });
 
 test("A: 70cm không thuộc danh sách → hỏi xác nhận, không ghi nhận 70cm", () => {
   const st = attributeStatus(attrs, base, ["70cm"], "");
