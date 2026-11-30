@@ -90,7 +90,11 @@ test("Các kiểu viết tắt 'm62' kèm cân nặng đều nhận ra chiều c
 });
 
 test("Không nhầm size M / mã hàng thành chiều cao", () => {
-  for (const x of ["size M 58kg", "lấy size M nặng 58kg", "mã M62", "M 58kg", "m40 58kg", "lấy 2 cái M62"]) {
+  for (const x of ["size M 58kg", "lấy size M nặng 58kg", "mã M62", "M 58kg", "lấy 2 cái M62"]) {
     assert.equal(bodyInfoGiven([x]).height, false, x);
   }
+});
+
+test("M40 là 1m40 dù có nói kèm cân nặng", () => {
+  assert.deepEqual(bodyInfoGiven(["m40 58kg"]), {height:true, weight:true});
 });
