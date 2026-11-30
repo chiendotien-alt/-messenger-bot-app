@@ -6,7 +6,7 @@
 import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
-import { catalogAskByAi, dropImagePromises } from "@/lib/imageAsk";
+import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName } from "@/lib/imageAsk";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
 import { contactAskEvery, contactAskDue, cadenceContactAsk } from "@/lib/contactCadence";
@@ -1712,7 +1712,8 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   let repeatInfo = null; // ảnh khách xin đã gửi rồi → không gửi lại, chỉ nói thông tin người mẫu
   // CHỐT CHẶN: khách đang đưa SĐT/địa chỉ (chốt đơn) mà KHÔNG xin xem ảnh/hỏi màu mẫu → không gửi ảnh dù AI có yêu cầu
   const msgText = String(customerMessage || "");
-  const askedForPhotos = /ảnh|hình|hinh|cho xem|xem (hàng|hang|mẫu|mau|màu|thử|thu)|feedback|video/i.test(msgText);
+  // Lỗi 30/11/2026: chữ "hình như" (= có vẻ) bị đọc là xin hình → dùng customerAsksPhoto (lib/imageAsk.js) thay cho so chữ trực tiếp
+  const askedForPhotos = customerAsksPhoto(msgText);
   const phoneInMsg = /(?:\+?84|0)\d{9}/.test(msgText.replace(/[\s.\-]/g, ""));
   const orderInfoNow = !!(
     phoneInMsg ||
@@ -1725,7 +1726,8 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // mà AI lỡ yêu cầu gửi ảnh → bỏ yêu cầu ảnh, trả lời bằng chữ. Khách chỉ nhắc tên màu/mẫu (vd \"váy trắng\", \"màu đen có không\") cũng KHÔNG gửi ảnh.
   // Xét cả các tin khách vừa nhắn liền nhau. Khách tự gửi ảnh cho bot thì vẫn cho gửi.
   const allCurrent = currentTexts.join(" ");
-  const photoWord = /\b(anh|hinh|video|clip|xem|feedback|review)\b/.test(normKey(allCurrent));
+  // Lỗi 30/11/2026: trước đây chỉ cần có chữ "hinh"/"xem"/"anh" (bỏ dấu) là coi như khách xin ảnh → "hình như ngả vàng", "để chị xem lại", "anh chị" đều mở chốt nhầm
+  const photoWord = customerAsksPhoto(allCurrent);
   // Khách TỰ GỬI ảnh: chỉ cho bot gửi ảnh lại khi khách HỎI về ảnh ("có mẫu này không", "giống cái này", "giá bao nhiêu", dấu ?).
   // Ảnh trơn / "lấy màu này" (khách chụp màn hình ảnh của shop để chỉ màu mình chọn) → KHÔNG gửi lại ảnh, chỉ xác nhận bằng chữ.
   const customerAsksAboutImage = /\?|giong|tuong tu|y chang|gia\b|bao nhieu|(?<![a-z])(?:co|con)(?![a-z])[^.!?]{0,30}(?<![a-z])(?:khong|ko|k|hong|ha)(?![a-z])/.test(normKey(allCurrent));
@@ -1784,7 +1786,16 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       if (!picked.length && !(Array.isArray(req.image_ids) && req.image_ids.length)) {
         const sm = all.filter((x) => x.code.startsWith("S"));
         const rl = all.filter((x) => x.code.startsWith("R"));
-        picked = req.type === "real" ? rl : req.type === "sample" ? sm : [...sm.slice(0, 2), ...rl.slice(0, 2)];
+        // Lỗi 30/11/2026: khách hỏi MỘT màu (vd "kem") mà AI chỉ ghi product_id, không nói mã ảnh → trước đây gửi mặc định 2 ảnh mẫu đầu + 2 ảnh thực tế đầu (ra cả màu trắng).
+        // Giờ: tên ảnh khớp màu khách nhắc → chỉ gửi đúng những ảnh đó (trong loại ảnh AI chọn). Không ảnh nào khớp tên → giữ cách chọn cũ.
+        const typePool = req.type === "real" ? rl : req.type === "sample" ? sm : all;
+        const byColor = pickImagesByColorName(typePool, allCurrent);
+        if (byColor.length) {
+          picked = byColor;
+          console.log("Khách nhắc màu cụ thể → chỉ gửi ảnh đúng màu:", byColor.map((x) => `${x.code}(${x.label})`).join(", "));
+        } else {
+          picked = req.type === "real" ? rl : req.type === "sample" ? sm : [...sm.slice(0, 2), ...rl.slice(0, 2)];
+        }
       }
 
       picked = picked.slice(0, MAX_IMAGES);
@@ -2060,6 +2071,17 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       messages = [notesForbidPronouns(currentProduct?.notes) ? "Dạ vâng ạ, khi nào tiện mình gửi shop nhé." : `Dạ vâng ạ, khi nào tiện ${trD.kh} gửi ${trD.tu} nhé.`];
     }
     if (before.join("|") !== messages.join("|")) console.log("Khách hẹn gửi sau → bỏ câu xin thông tin:", before.join(" | "), "→", messages.join(" | "));
+  }
+  // Khách nói KHÔNG CÒN QUAN TÂM / KHÔNG MUA ("tôi không còn quan tâm", "hết nhu cầu"): chỉ đáp đúng 1 câu lịch sự, KHÔNG hỏi thêm gì, KHÔNG gửi ảnh.
+  // (Lỗi 30/11/2026: bot đáp "dạ vâng" rồi vẫn xin chiều cao cân nặng / nhắn bồi.) Khách vừa từ chối vừa hỏi (có dấu ?) thì giữ câu trả lời của AI.
+  if (hesitateNow.kind === "decline" && !forcedSummary && !ladderSent && !basicSent && (messages || []).length && !currentTexts.some((t) => /[?？]/.test(t))) {
+    const before = messages;
+    const trX = pronounsFrom(history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "").reverse().join("\n"), custTextNewest());
+    messages = [notesForbidPronouns(currentProduct?.notes) ? "Dạ vâng ạ, khi nào cần mình cứ nhắn shop nha." : `Dạ vâng ạ, khi nào cần ${trX.kh} cứ nhắn ${trX.tu} nha.`];
+    images = [];
+    imageItems = [];
+    imageNote = "";
+    console.log("Khách không còn quan tâm → chỉ đáp 1 câu, không hỏi thêm:", before.join(" | "), "→", messages.join(" | "));
   }
   // Khách đang CÂN NHẮC / lo lắng: bỏ câu xin SĐT/địa chỉ và câu ép chốt/thúc giục của AI (giữ phần đáp + giải đáp)
   if (hesitateNow.hesitating && !deferNow.defer && !forcedSummary && !ladderSent && !basicSent && !images.length && (messages || []).length) {
