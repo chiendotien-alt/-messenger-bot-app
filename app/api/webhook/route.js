@@ -6,7 +6,8 @@
 import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
-import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName } from "@/lib/imageAsk";
+import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel } from "@/lib/imageAsk";
+import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
 import { contactAskEvery, contactAskDue, cadenceContactAsk } from "@/lib/contactCadence";
@@ -51,6 +52,7 @@ import { getSentImageUrls,
   setConversationBotOff,
   getOwnerPriceTexts,
   getOutgoingTexts,
+  saveIntent,
 } from "@/lib/conversations";
 import { ownerPriceNote } from "@/lib/dealPrice";
 import { typingDelayMs } from "@/lib/typingDelay";
@@ -1210,7 +1212,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const attrBefore = attrMode ? attributeStatus(attrs, attrHistory, [], customerInfo?.variant) : null;
   const attrNow = attrMode ? attributeStatus(attrs, attrHistory, attrCurrent, customerInfo?.variant) : null;
   // Khách đang CÂN NHẮC / lo lắng chuyện khác ("để mình hỏi chồng đã", "lăn tăn chất lượng"...) → không ép chốt, không xin SĐT/địa chỉ
-  const hesitateNow = analyzeHesitation(attrCurrent);
+  let hesitateNow = analyzeHesitation(attrCurrent); // sau khi AI trả lời có thể đổi theo nhãn y_khach (mergeIntent)
   if (hesitateNow.hesitating) console.log("Khách đang cân nhắc/lo lắng (" + hesitateNow.kind + "):", hesitateNow.quote);
   // Khách ĐÃ có đủ SĐT + địa chỉ (đã lưu từ trước hoặc vừa gõ trong tin này) → dặn AI KHÔNG xin lại
   const haveContactNow = !!(
@@ -1401,6 +1403,19 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const aiIsTrusted = !!usedModel && !String(usedModel).startsWith("groq:");
 
   const parsed = parseModelJson(raw);
+  // NHÃN Ý KHÁCH do AI ghi (y_khach: xin_anh | tu_choi | do_du | khac) — dùng để đối chiếu với luật so chữ (lib/intentLabel.js).
+  // Hai bên lệch nhau → chọn cách IM LẶNG hơn (không gửi ảnh / không hỏi thêm / không bồi). AI không ghi nhãn → chạy như cũ, chỉ theo luật.
+  const aiIntent = normalizeIntent(parsed?.y_khach);
+  const ruleDeclined = hesitateNow.kind === "decline";
+  if (aiIntent) {
+    console.log(`---- Nhãn ý khách do AI ghi: ${aiIntent} | luật: ${hesitateNow.kind || "không thấy gì"}`);
+    const merged = mergeIntent(aiIntent, hesitateNow);
+    if (merged !== hesitateNow) {
+      console.log(`---- AI và luật KHÁC nhau → theo hướng im lặng: ${merged.kind} (${merged.quote})`);
+      hesitateNow = merged;
+    }
+    saveIntent(senderId, aiIntent).catch(() => {});
+  }
   if (parsed?.tinh_huong) console.log(`---- Tình huống AI tự ghi (nhãn luật: ${ruleLabel}):`, String(parsed.tinh_huong).slice(0, 300));
   // AI ghi tình huống là hỏi giá/ship/chất vải/ảnh/phân vân (không nói khách đưa địa chỉ) → hệ thống không tự nhặt địa chỉ từ tin khách
   const aiSaysNoAddress = aiSaysNotAddress(parsed?.tinh_huong);
@@ -1727,7 +1742,11 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // Xét cả các tin khách vừa nhắn liền nhau. Khách tự gửi ảnh cho bot thì vẫn cho gửi.
   const allCurrent = currentTexts.join(" ");
   // Lỗi 30/11/2026: trước đây chỉ cần có chữ "hinh"/"xem"/"anh" (bỏ dấu) là coi như khách xin ảnh → "hình như ngả vàng", "để chị xem lại", "anh chị" đều mở chốt nhầm
-  const photoWord = customerAsksPhoto(allCurrent);
+  // Khách nói rõ "gửi ảnh / cho xem / video..." (mạnh) → cho gửi. Chỉ có chữ ảnh/hình trơ trọi (yếu) → cần AI cũng ghi nhãn xin_anh (hoặc không ghi nhãn).
+  const photoLevel = photoAskLevel(allCurrent);
+  const photoDecision = photoGate({ level: photoLevel, aiIntent });
+  if (photoDecision.vetoedByAi) console.log(`---- Luật thấy chữ ảnh/hình nhưng AI ghi nhãn "${aiIntent}" (không xin ảnh) → không gửi ảnh`);
+  const photoWord = photoDecision.allow;
   // Khách TỰ GỬI ảnh: chỉ cho bot gửi ảnh lại khi khách HỎI về ảnh ("có mẫu này không", "giống cái này", "giá bao nhiêu", dấu ?).
   // Ảnh trơn / "lấy màu này" (khách chụp màn hình ảnh của shop để chỉ màu mình chọn) → KHÔNG gửi lại ảnh, chỉ xác nhận bằng chữ.
   const customerAsksAboutImage = /\?|giong|tuong tu|y chang|gia\b|bao nhieu|(?<![a-z])(?:co|con)(?![a-z])[^.!?]{0,30}(?<![a-z])(?:khong|ko|k|hong|ha)(?![a-z])/.test(normKey(allCurrent));
@@ -2077,7 +2096,9 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   if (hesitateNow.kind === "decline" && !forcedSummary && !ladderSent && !basicSent && (messages || []).length && !currentTexts.some((t) => /[?？]/.test(t))) {
     const before = messages;
     const trX = pronounsFrom(history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "").reverse().join("\n"), custTextNewest());
-    messages = [notesForbidPronouns(currentProduct?.notes) ? "Dạ vâng ạ, khi nào cần mình cứ nhắn shop nha." : `Dạ vâng ạ, khi nào cần ${trX.kh} cứ nhắn ${trX.tu} nha.`];
+    const goodbye = notesForbidPronouns(currentProduct?.notes) ? "Dạ vâng ạ, khi nào cần mình cứ nhắn shop nha." : `Dạ vâng ạ, khi nào cần ${trX.kh} cứ nhắn ${trX.tu} nha.`;
+    // Luật cũng thấy khách từ chối → câu chuẩn. Chỉ AI thấy → giữ đúng 1 tin AI đã viết nếu tin đó không hỏi/xin thêm gì, không có thì dùng câu chuẩn.
+    messages = [ruleDeclined ? goodbye : goodbyeFromAi(before) || goodbye];
     images = [];
     imageItems = [];
     imageNote = "";
