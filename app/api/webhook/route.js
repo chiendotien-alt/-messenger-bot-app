@@ -70,7 +70,7 @@ import { pickAddressFromTexts } from "@/lib/pickAddress";
 import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
-import { customerTouchesInfo as touchesInfo } from "@/lib/knownInfo";
+import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
 import { cleanReplyList } from "@/lib/replyGuard";
@@ -556,7 +556,8 @@ async function processWebhookBody(body, startedAt) {
               }
             }
             // Shop đã có SĐT/địa chỉ/tên của khách → bỏ câu xin lại đúng thông tin đó (tin tóm tắt đơn của hệ thống không bị đụng tới)
-            if (!reply.systemOrder && (reply.knownTopics || []).length) {
+            // Lỗi 01/12/2026: trước đây cả lượt chốt đơn của hệ thống bị bỏ qua → câu AI viết TRƯỚC bảng đơn ("Chị cho em xin SĐT và địa chỉ...") vẫn lọt ra dù khách đã đưa rồi (xem lib/knownInfo.js)
+            if (!protectFromKnownAskCleaner(messages, i, reply.systemOrder) && (reply.knownTopics || []).length) {
               const known = new Set(reply.knownTopics);
               const trimmed = removeInfoAsks(messages[i], known);
               if (trimmed !== messages[i]) {
