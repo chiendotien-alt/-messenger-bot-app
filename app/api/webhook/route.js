@@ -69,7 +69,7 @@ import { softenPushyChoice, attributesComplete, applyItemsToStatus, productAttri
 import { pickAddressFromTexts } from "@/lib/pickAddress";
 import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm } from "@/lib/adviceConfirm";
-import { recapParts, buildRecapMessages, alreadyRecapped, pruneOrphanRecap } from "@/lib/recapAsk";
+import { recapParts, buildRecapMessages, applyRecapPlan, pruneOrphanRecap } from "@/lib/recapAsk";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
@@ -1978,26 +1978,18 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       const bothMissing = !String(mergedInfo?.address || "").trim(); // phone đã chắc chắn trống (askContact); địa chỉ đã có thì để luồng cũ xin nốt nửa còn lại
       const parts = bothMissing ? recapParts({ status: attrNow, messages, qty: ladderCtx?.qty || qtyHintNow || 1 }) : null;
       const pair = parts ? buildRecapMessages({ parts, productName: currentProduct?.name || "", kh: pr.kh, tu: pr.tu, neutral: neutralNow }) : null;
-      // tối đa 3 tin: tư vấn + đọc lại đơn + xin thông tin (AI viết 2 tin tư vấn thì gộp lại thành 1)
-      const withPair = (kept) => [...(kept.length >= 2 ? [kept.join(" ")] : kept), pair[0], pair[1]];
-      if (pair && askedContactAlready && !alreadyRecapped(messages, parts)) {
-        const kept = dropAsksForDeferred(messages, new Set(["so dien thoai", "dia chi"]));
-        console.log("AI xin SĐT/địa chỉ mà chưa đọc lại đơn → thay bằng 2 tin đọc lại đơn + xin thông tin:", pair.join(" | "));
-        messages = withPair(kept);
-        recapBubble = pair[0];
-      } else if (due.length && !askedContactAlready) {
-        if (pair) {
-          console.log("Đã tư vấn xong nhưng chưa xin SĐT/địa chỉ → thêm 2 tin đọc lại đơn + xin thông tin:", pair.join(" | "));
-          messages = withPair(messages);
-          recapBubble = pair[0];
-        } else {
-          const ask = neutralNow
-            ? "Shop xin số điện thoại và địa chỉ nhận hàng để lên đơn nha."
-            : `${pr.kh.charAt(0).toUpperCase() + pr.kh.slice(1)} cho ${pr.tu} xin số điện thoại và địa chỉ nhận hàng để ${pr.tu} lên đơn nha?`;
-          console.log("Đã tư vấn xong nhưng chưa xin SĐT/địa chỉ → thêm câu xin:", ask);
-          if (messages.length >= 2) messages = [...messages.slice(0, -1), `${String(messages[messages.length - 1]).replace(/\s+$/, "")} ${ask}`];
-          else messages = [...messages, ask];
-        }
+      const plan = applyRecapPlan({ messages, parts, pair, askedContactAlready, hasDue: due.length > 0 });
+      if (plan) {
+        console.log(`Đọc lại đơn + xin thông tin [${plan.mode}]:`, plan.messages.slice(-2).join(" | "));
+        messages = plan.messages;
+        recapBubble = plan.recapBubble;
+      } else if (!pair && due.length && !askedContactAlready) {
+        const ask = neutralNow
+          ? "Shop xin số điện thoại và địa chỉ nhận hàng để lên đơn nha."
+          : `${pr.kh.charAt(0).toUpperCase() + pr.kh.slice(1)} cho ${pr.tu} xin số điện thoại và địa chỉ nhận hàng để ${pr.tu} lên đơn nha?`;
+        console.log("Đã tư vấn xong nhưng chưa xin SĐT/địa chỉ → thêm câu xin:", ask);
+        if (messages.length >= 2) messages = [...messages.slice(0, -1), `${String(messages[messages.length - 1]).replace(/\s+$/, "")} ${ask}`];
+        else messages = [...messages, ask];
       }
     }
   }
@@ -2238,7 +2230,7 @@ async function retryForAdvice(systemPrompt, contents, deadline, apiKeys, hardDea
       "\nHãy viết lại 1-2 tin: vẫn trả lời các tin vừa rồi của khách, và phải nói rõ MỘT giá trị cụ thể cho mỗi mục trên, dựa đúng số đo khách đã nói " +
       '(vd "chị cao 1m48 thì chân váy dài 75cm là vừa đẹp ạ"). ' +
       (askContact
-        ? 'Các mục khác khách đã chọn đủ → sau khi nói giá trị, 2 tin CUỐI phải là: tin ĐỌC LẠI ĐƠN (nói đủ màu + size + chiều dài... đã chốt, vd "em lên đơn cho chị váy màu đen size L dài 75cm nha chị") rồi tin RIÊNG xin số điện thoại và địa chỉ nhận hàng (vd "chị cho em xin số điện thoại và địa chỉ nhận hàng ạ"), KHÔNG hỏi "chọn được mẫu ưng ý chưa". '
+        ? 'Các mục khác khách đã chọn đủ → sau khi nói giá trị, tin CUỐI phải xin luôn số điện thoại và địa chỉ nhận hàng (1 câu ngắn, vd "chị cho em xin số điện thoại và địa chỉ nhận hàng ạ"; KHÔNG tự viết câu đọc lại đơn kiểu "em lên đơn cho chị váy ... nha chị", hệ thống tự thêm), KHÔNG hỏi "chọn được mẫu ưng ý chưa". '
         : 'Chưa xin số điện thoại/địa chỉ. ') +
       'Không hỏi lại số đo đã có. Giữ nguyên xưng hô và các luật khác.';
     const { text: raw, model } = await callGemini(

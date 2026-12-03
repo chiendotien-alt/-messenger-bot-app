@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { productAttributes, attributeStatus } from "../lib/attributes.js";
 import { removeInfoAsks, askedTopics, isRecapAsk, softenRepeatedInfoAsks } from "../lib/replyDedupe.js";
-import { recapParts, buildRecapMessages, alreadyRecapped, pruneOrphanRecap, productNounOf } from "../lib/recapAsk.js";
+import { recapParts, buildRecapMessages, alreadyRecapped, pruneOrphanRecap, productNounOf, applyRecapPlan, stripAiRecap, hasSoftRecap } from "../lib/recapAsk.js";
 
 const B = (text) => ({ from: "bot", text });
 const C = (text) => ({ from: "customer", text });
@@ -158,4 +158,83 @@ test("hỏi lại SĐT lần sau (hết thời gian chờ) → câu xin NGẮN, 
   const out = softenRepeatedInfoAsks(combined, rows, { neutral: false });
   assert.ok(/lên đơn cho chị chân váy màu đen size L dài 75cm nha chị/.test(out), out);
   assert.ok(/số điện thoại|địa chỉ|SĐT/i.test(out), out);
+});
+
+// ---- Lỗi chụp màn hình 03/12: AI tự viết sẵn "Em lên đơn cho chị ..." trong tin tư vấn → hệ thống thêm nữa → lặp 2 lần ----
+// Sản phẩm thật xếp bảng thuộc tính: Size, Chiều dài váy, Màu (màu ở CUỐI)
+const productSizeFirst = {
+  ...product,
+  attributes: [product.attributes[1], product.attributes[2], product.attributes[0]],
+};
+const attrs2 = productAttributes(productSizeFirst);
+const chatMai = [
+  C("Chị 44kg mặc sz gì"), B("Dạ chị nặng 44kg thì mình mặc size S ạ."), B("Em xin chiều cao để chọn chiều dài váy nha chị?"),
+  C("Vây trắng"), B("Dạ em lấy chân váy màu trắng nha chị"), B("Váy em có 3 chiều dài 75 - 85 - 92cm chị cho em xin chiều cao để chọn chân váy phù hợp ạ"),
+];
+const adviceMai = "Dạ chị cao 1m48 thì chân váy dài 75cm là vừa đẹp ạ.";
+const aiRecapMai = "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.";
+const planOf = (draft, { asked = false, hasDue = true, hist = chatMai, cur = ["Chị 1m48"] } = {}) => {
+  const st = attributeStatus(attrs2, hist, cur, "");
+  const parts = recapParts({ status: st, messages: draft });
+  const pair = buildRecapMessages({ parts, productName: product.name });
+  return { parts, pair, plan: applyRecapPlan({ messages: draft, parts, pair, askedContactAlready: asked, hasDue }) };
+};
+
+test("bảng xếp Size, Dài rồi mới tới Màu → câu đọc lại vẫn để MÀU lên đầu", () => {
+  const { pair } = planOf([adviceMai + " " + aiRecapMai]);
+  assert.equal(pair[0], "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.");
+});
+
+test("LỖI LẶP: AI tự viết 'em lên đơn cho chị...' trong tin tư vấn, chưa xin → chỉ còn ĐÚNG 1 tin đọc lại đơn + 1 tin xin", () => {
+  const { plan } = planOf([adviceMai + " " + aiRecapMai]);
+  assert.deepEqual(plan.messages, [adviceMai, "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.", ASK]);
+  assert.equal(plan.messages.filter((m) => /lên đơn/.test(m)).length, 1);
+  assert.equal(plan.recapBubble, "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.");
+});
+
+test("AI viết câu đọc lại ở tin riêng (thứ tự màu-size-dài khác) → thay bằng câu chuẩn, không lặp", () => {
+  const { plan } = planOf([adviceMai, "Em lên đơn cho chị chân váy size S dài 75cm màu trắng nha chị."]);
+  assert.deepEqual(plan.messages, [adviceMai, "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.", ASK]);
+});
+
+test("AI xin SĐT kiểu cũ + tự đọc lại đơn → bỏ cả hai, chỉ còn 2 tin chuẩn", () => {
+  const { plan } = planOf([adviceMai + " " + aiRecapMai, "Chị cho em xin số điện thoại và địa chỉ nhận hàng để em lên đơn ạ"], { asked: true });
+  assert.equal(plan.mode, "replace");
+  assert.deepEqual(plan.messages, [adviceMai, "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.", ASK]);
+});
+
+test("AI viết GỘP 1 câu 'em lên đơn..., chị cho em xin SĐT...' → bỏ cả câu, chỉ còn 2 tin chuẩn", () => {
+  const { plan } = planOf([adviceMai, "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị, chị cho em xin số điện thoại và địa chỉ nhận hàng ạ."], { asked: true });
+  assert.deepEqual(plan.messages, [adviceMai, "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.", ASK]);
+});
+
+test("AI đã nêu đủ lựa chọn kiểu 'em lấy ... cho chị nha' nhưng quên xin → chỉ thêm tin xin thông tin", () => {
+  const draft = [adviceMai, "Dạ em lấy chân váy màu trắng size S dài 75cm cho chị nha."];
+  const { plan } = planOf(draft);
+  assert.equal(plan.mode, "ask-only");
+  assert.deepEqual(plan.messages, [...draft, ASK]);
+  assert.equal(plan.recapBubble, "");
+});
+
+test("AI không viết gì thêm (chỉ tư vấn) → thêm đủ 2 tin; không có mục vừa tư vấn → không đụng gì", () => {
+  assert.deepEqual(planOf([adviceMai]).plan.messages, [adviceMai, "Em lên đơn cho chị chân váy màu trắng size S dài 75cm nha chị.", ASK]);
+  assert.equal(planOf([adviceMai], { hasDue: false }).plan, null);
+});
+
+test("AI xin kiểu cũ nhưng đã tự đọc lại đủ ngay trước câu xin → giữ nguyên tin của AI", () => {
+  const draft = ["Dạ em lấy chân váy màu trắng size S dài 75cm cho chị nha.", "Chị cho em xin số điện thoại và địa chỉ nhận hàng ạ"];
+  assert.equal(planOf(draft, { asked: true }).plan, null);
+});
+
+test("stripAiRecap / hasSoftRecap: câu tư vấn chỉ nói size, dài (thiếu màu) KHÔNG bị bỏ và không tính là đã đọc lại", () => {
+  const { parts } = planOf([adviceMai]);
+  assert.deepEqual(stripAiRecap([adviceMai], parts), { messages: [adviceMai], stripped: false });
+  assert.equal(hasSoftRecap(["Dạ chị cao 1m48 thì mình lấy chân váy dài 75cm là vừa đẹp ạ."], parts), false);
+});
+
+test("đơn nhiều váy khác nhau: dòng nào cũng để màu lên đầu dù bảng xếp màu ở cuối", () => {
+  const st = attributeStatus(attrs2, [C("Cho xem bảng màu"), bang], ["Cho 1 chân váy màu kem dài 75cm size M, 1 váy màu trắng dài 92cm size XL"], "");
+  const parts = recapParts({ status: st, messages: [] });
+  const [recap] = buildRecapMessages({ parts, productName: product.name });
+  assert.equal(recap, "Em lên đơn cho chị 2 chân váy nha chị:\n- 1 chân váy màu kem size M dài 75cm\n- 1 chân váy màu trắng size XL dài 92cm");
 });
