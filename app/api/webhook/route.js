@@ -71,6 +71,7 @@ import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
+import { buildBodyChangeText } from "@/lib/bodyChange";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
@@ -1695,14 +1696,30 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     return neutral ? "Shop đã nhận được thông tin, sẽ lên đơn và báo lại ạ." : "Dạ shop đã nhận được thông tin, sẽ lên đơn và báo lại mình nhé.";
   };
   // AI thấy tin khách chỉ lặp lại/xác nhận thông tin shop vừa chốt → không trả lời thêm (tránh "dạ em ghi nhận màu đen" lần nữa)
-  if (!mustReplyOrderInfo && !badPhoneNow && !ladderSummary && parsed?.no_reply === true && !messages.length && !parsed?.send_images && !parsed?.use_opening_product) {
+  if (!mustReplyOrderInfo && !badPhoneNow && !attrNow?.bodyChange?.fresh && !ladderSummary && parsed?.no_reply === true && !messages.length && !parsed?.send_images && !parsed?.use_opening_product) {
     console.log("AI quyết định không trả lời (tin khách chỉ lặp lại thông tin đã chốt):", customerMessage);
     return { skip: true, deliberate: true };
   }
   // Khách VỪA đưa số đo không có trong danh sách (vd chiều dài 70cm khi chỉ có 75/85/92cm): HỆ THỐNG tự hỏi xác nhận,
   // không để AI tự chốt hay tự ghi nhận giá trị lạ. Chưa xin SĐT/địa chỉ, chưa lên đơn cho tới khi khách xác nhận một giá trị hợp lệ.
+  // Khách ĐÃ chọn size/chiều dài rồi mà vừa NÓI LẠI chiều cao/cân nặng (04/12/2026, lib/bodyChange.js): bot tính lại theo bảng của chủ shop.
+  //  - có phần KHÁC lựa chọn → HỆ THỐNG báo lại số đo + hỏi khách có muốn đổi phần khác, chờ khách trả lời (chưa xin SĐT/địa chỉ, chưa lên đơn)
+  //  - TRÙNG lựa chọn → HỆ THỐNG báo lại (câu này đi kèm các tin còn lại, bot vẫn xin SĐT/địa chỉ như bình thường)
+  if (attrMode && attrNow?.bodyChange?.fresh && attrNow.bodyChange.mode === "ask") {
+    const toneBC = ladderTone(messages);
+    const askBC = buildBodyChangeText(attrNow.bodyChange, { kh: toneBC.kh, neutral: notesForbidPronouns(currentProduct?.notes) });
+    if (askBC) {
+      console.log("Khách nói lại số đo, khác lựa chọn đã chọn → hệ thống báo lại + hỏi đổi:", attrNow.bodyChange.items.map((x) => `${x.attrName}: ${x.chosen}→${x.rec}${x.same ? " (trùng)" : ""}`).join("; "));
+      return { messages: [askBC], images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics: [], knownTopics: [], systemOrder: false };
+    }
+  }
+  const bodyReportText =
+    attrMode && attrNow?.bodyChange?.fresh && attrNow.bodyChange.mode === "report"
+      ? buildBodyChangeText(attrNow.bodyChange, { kh: ladderTone(messages).kh, neutral: notesForbidPronouns(currentProduct?.notes) })
+      : "";
+  if (bodyReportText) console.log("Khách nói lại số đo, trùng lựa chọn → hệ thống báo lại:", bodyReportText);
   if (attrMode) {
-    const cf = confirmItems(attrNow).find((x) => x.fresh);
+    const cf = confirmItems(attrNow).find((x) => x.fresh && x.pending?.kind !== "bodyChange");
     if (cf) {
       const tone = ladderTone(messages);
       const ask = buildConfirmAsk(cf, { kh: tone.kh, tu: tone.tu, neutral: notesForbidPronouns(currentProduct?.notes), body: attrNow.body });
@@ -1997,10 +2014,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   if (ladderCtx && ladderSummary && !messages.length && !images.length) {
     const tone = ladderTone([]);
     const fin = finalizePriceReply({ product: currentProduct, ctx: ladderCtx, messages: [], info: mergedInfo, ready: true, sentBefore: ladderOutgoing.map((m) => m.text), kh: tone.kh, tu: tone.tu , detail: sumDetail, deliveryDays: dDays, replaceDraft, hintQty: qtyHintNow })
-    return { messages: fin.messages, images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics };
+    return { messages: bodyReportText ? [bodyReportText, ...fin.messages] : fin.messages, images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics };
   }
   if (!messages.length && !images.length && mustReplyOrderInfo) {
-    return { messages: [orderInfoReply()], images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics };
+    return { messages: bodyReportText ? [bodyReportText, orderInfoReply()] : [orderInfoReply()], images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics };
   }
   if (!messages.length) {
     // Model chỉ yêu cầu gửi ảnh mà quên viết câu dẫn → tự thêm 1 câu ngắn
@@ -2206,6 +2223,8 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       adviceConfirmAdded = true;
     }
   }
+  // Câu báo số đo (trùng lựa chọn) đi TRƯỚC các tin còn lại của lượt này
+  if (bodyReportText && !messages.includes(bodyReportText)) messages = [bodyReportText, ...messages];
   // CHỐT CHẶN SĐT SAI / THIẾU SỐ (lỗi 04/12/2026): khách vừa gửi SĐT thiếu hoặc dư số → chỉ gửi 1 câu xin lại số đúng,
   // bỏ mọi tin AI định gửi (bảng "Em lên đơn ạ", câu "đã nhận thông tin", ảnh...). Địa chỉ khách đã gửi vẫn được lưu bình thường.
   let badPhoneAsked = false;
