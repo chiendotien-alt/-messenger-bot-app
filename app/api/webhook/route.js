@@ -6,7 +6,7 @@
 import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
-import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel } from "@/lib/imageAsk";
+import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked } from "@/lib/imageAsk";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -1754,7 +1754,15 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // AI đã nhận ra khách xin xem bảng màu (send_catalog) và khách có nhắc màu/mẫu + chữ gửi/xem → tin AI, kể cả khi khách gõ sai chính tả ("gửi bản màu") — lib/imageAsk.js
   const catalogByAi = catalogAskByAi({ sendCatalog: parsed?.send_catalog, text: allCurrent, hasPhone: phoneInMsg });
   if (catalogByAi) console.log("AI nhận ra khách xin xem bảng màu (khách gõ lạ) → không chặn ảnh:", msgText.slice(0, 80));
-  const unaskedImages = !photoWord && !isCatalogQuestion(allCurrent) && !catalogByAi && !adminHandled && (!customerImages.length || !customerAsksAboutImage);
+  // Lỗi 04/12/2026: trước đây có thêm điều kiện "chủ shop chưa từng nhắn tay cho khách" (!adminHandled) → khách nào chủ shop đã nhắn tay thì CHỐT CHẶN này tắt hẳn,
+  // khách chỉ hỏi giá mà bot vẫn gửi 4 ảnh mặc định. Giờ khách nào cũng như nhau (xem imagesUnasked trong lib/imageAsk.js).
+  const unaskedImages = imagesUnasked({
+    photoWord,
+    catalogQuestion: isCatalogQuestion(allCurrent),
+    catalogByAi,
+    hasCustomerImages: customerImages.length > 0,
+    customerAsksAboutImage,
+  });
   const blockImages = (orderInfoNow && !askedForPhotos && !isCatalogQuestion(msgText) && !catalogByAi) || unaskedImages || (modelPhotoAsk && !hasRealPhotos);
   if (blockImages) {
     if (parsed?.send_images || strayImages || parsed?.send_catalog) console.log("Chặn gửi ảnh: khách không xin xem ảnh:", msgText.slice(0, 80));
