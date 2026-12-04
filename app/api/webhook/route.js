@@ -70,6 +70,7 @@ import { pickAddressFromTexts } from "@/lib/pickAddress";
 import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
+import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
@@ -150,6 +151,8 @@ const PAIR_WAIT_MS = process.env.PAIR_WAIT_MS !== undefined && process.env.PAIR_
 async function contactHalfOnly(senderId, text) {
   try {
     const phoneNow = !!extractPhone(text);
+    // Khách đã gửi SĐT nhưng sai số (thiếu/dư) → không chờ khách gửi nốt, trả lời xin lại số ngay
+    if (!phoneNow && phoneProblem([text], { botAskedContact: true })) return false;
     const addrNow = looksLikeAddress(text);
     if (phoneNow === addrNow) return false; // đưa cả 2 trong 1 tin, hoặc không phải tin thông tin liên hệ
     const [recent, info, pend] = await Promise.all([
@@ -889,13 +892,15 @@ function salvageMessages(raw) {
  */
 // ---- Cặp thông tin hỏi gộp: (chiều cao + cân nặng), (SĐT + địa chỉ). Khách mới đưa MỘT nửa → được hỏi nốt nửa còn lại dù shop đã hỏi cặp này trước đó ----
 // HEIGHT_RE / WEIGHT_RE lấy từ lib/replyDedupe.js (hiểu cả 1,47m, 1.47m, 45 ký...)
-const PHONE_TEXT_RE = /(?:\+?84|0)\d{9}/;
+// Lỗi 04/12/2026: trước đây dùng /(?:\+?84|0)\d{9}/ (khớp cả khi dãy số dài hơn/ngắn hơn, ghép số qua nhiều tin) → số sai vẫn lọt.
+// Giờ dùng đúng bộ kiểm tra chung lib/phoneCheck.js (10 số hợp lệ; chữ o gõ nhầm thay số 0 vẫn tính là 0).
+const hasPhoneText = (t) => !!extractPhone(String(t ?? ""));
 
 function partialPairTopics({ history, currentTexts, mergedInfo, verified, bodySized = true }) {
   const out = new Set();
   const cur = (currentTexts || []).join(" \n ");
   // SĐT + địa chỉ: tin này khách đưa SĐT mà chưa có địa chỉ, hoặc ngược lại
-  const phoneNow = PHONE_TEXT_RE.test(cur.replace(/[\s.\-]/g, ""));
+  const phoneNow = hasPhoneText(cur);
   // Chỉ tính khi chính tin khách vừa nhắn có địa chỉ (verified.address là địa chỉ lấy từ cả lịch sử chat → lượt nào cũng đúng, làm bot hỏi lại SĐT dồn dập)
   const addrNow = addressInTexts(currentTexts, verified?.address);
   const hasPhone = !!String(mergedInfo?.phone || "").trim() || phoneNow;
@@ -924,14 +929,16 @@ function verifyCustomerInfo(info, history, latestText, { imageEvidence = false }
   const blob = norm(customerTexts.join(" \n "));
   const blobClean = blob.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ");
   const blobWords = new Set(blobClean.split(" ").filter(Boolean));
-  const digits = customerTexts.join(" ").replace(/\D/g, "");
+  const digits = fixPhoneO(customerTexts.join(" \n ")).replace(/\D/g, ""); // chữ o khách gõ nhầm thay số 0 vẫn tính là 0
   const out = {};
   for (const k of ["name", "phone", "address", "variant"]) {
     const v = typeof info[k] === "string" ? info[k].trim() : "";
     if (!v) continue;
     if (k === "phone") {
-      const d = v.replace(/\D/g, "");
-      if (d.length >= 9 && digits.includes(d.replace(/^84/, "0").replace(/^0/, ""))) out.phone = v;
+      // Lỗi 04/12/2026: trước đây chỉ đòi "từ 9 số trở lên" → SĐT thiếu 1 số (096526378) vẫn được nhận và báo đơn.
+      // Giờ SĐT phải ĐÚNG dạng (lib/phoneCheck.js) và số đó phải có trong chữ khách nhắn.
+      const okPhone = cleanVnPhone(v);
+      if (okPhone && digits.includes(okPhone.replace(/^0/, ""))) out.phone = okPhone;
       continue;
     }
     // Khách chỉ nói nơi ở ("Tp Cần Thơ") để hỏi ship → chưa phải địa chỉ nhận hàng, không lưu (nếu lưu, bot tưởng đã đủ địa chỉ)
@@ -1355,7 +1362,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const complexTurn = isComplexTurn({
     label: situationLabel,
     worry: isWorryText(worryProbe),
-    gaveContact: attrCurrent.some((t) => PHONE_TEXT_RE.test(String(t).replace(/[\s.\-]/g, "")) || looksLikeAddress(t)),
+    gaveContact: attrCurrent.some((t) => hasPhoneText(t) || looksLikeAddress(t)),
     botAskedContact: /địa chỉ|số điện thoại|sđt|so dien thoai|dia chi/i.test(String(lastBotTextNow)),
   });
   const turnModels = modelsForTurn(complexTurn);
@@ -1660,10 +1667,14 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   ];
   // Khách VỪA đưa số điện thoại sau khi shop hỏi xin SĐT/địa chỉ → luôn phải có câu trả lời (hỏi nốt địa chỉ còn thiếu hoặc báo đã nhận thông tin),
   // không được im lặng dù AI trả rỗng hoặc đánh dấu no_reply (SĐT đã được lưu sẵn nên AI hay tưởng khách chỉ lặp lại thông tin cũ).
-  const phoneNow = /(?:\+?84|0)\d{9}/.test(String(customerMessage || "").replace(/[\s.\-]/g, ""));
+  const phoneNow = hasPhoneText(customerMessage);
   const lastBotText = ([...history].reverse().find((m) => m.from !== "customer") || {}).text || "";
   const botAskedInfo = /địa chỉ|số điện thoại|sđt|so dien thoai|dia chi/i.test(String(lastBotText));
   const mustReplyOrderInfo = phoneNow && botAskedInfo;
+  // Lỗi 04/12/2026: khách gửi SĐT SAI (thiếu/dư số) mà chưa có SĐT đúng nào → HỆ THỐNG xin lại số (không ghi nhận, không báo đơn). Khách đã có SĐT đúng trong hồ sơ thì giữ cách xử lý cũ.
+  const badPhoneNow = !cleanVnPhone(mergedInfo.phone) && !phoneNow && !deferNow.defer
+    ? phoneProblem(currentTexts, { botAskedContact: botAskedInfo })
+    : null;
   // Bảng giá: đã đủ SĐT + địa chỉ (và chọn đủ phân loại) → HỆ THỐNG ghép tin tóm tắt đơn đúng giá, bot không tự viết lại
   let ladderReady = false;
   let ladderSummary = "";
@@ -1684,7 +1695,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     return neutral ? "Shop đã nhận được thông tin, sẽ lên đơn và báo lại ạ." : "Dạ shop đã nhận được thông tin, sẽ lên đơn và báo lại mình nhé.";
   };
   // AI thấy tin khách chỉ lặp lại/xác nhận thông tin shop vừa chốt → không trả lời thêm (tránh "dạ em ghi nhận màu đen" lần nữa)
-  if (!mustReplyOrderInfo && !ladderSummary && parsed?.no_reply === true && !messages.length && !parsed?.send_images && !parsed?.use_opening_product) {
+  if (!mustReplyOrderInfo && !badPhoneNow && !ladderSummary && parsed?.no_reply === true && !messages.length && !parsed?.send_images && !parsed?.use_opening_product) {
     console.log("AI quyết định không trả lời (tin khách chỉ lặp lại thông tin đã chốt):", customerMessage);
     return { skip: true, deliberate: true };
   }
@@ -1730,7 +1741,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const msgText = String(customerMessage || "");
   // Lỗi 30/11/2026: chữ "hình như" (= có vẻ) bị đọc là xin hình → dùng customerAsksPhoto (lib/imageAsk.js) thay cho so chữ trực tiếp
   const askedForPhotos = customerAsksPhoto(msgText);
-  const phoneInMsg = /(?:\+?84|0)\d{9}/.test(msgText.replace(/[\s.\-]/g, ""));
+  const phoneInMsg = hasPhoneText(msgText);
   const orderInfoNow = !!(
     phoneInMsg ||
     customerInfo?.phone ||
@@ -2195,7 +2206,27 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       adviceConfirmAdded = true;
     }
   }
-  return { messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || cadenceAskAdded || attrAskAfterContactAdded || adviceConfirmAdded || (gaveContactThisTurn && !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim()))), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
+  // CHỐT CHẶN SĐT SAI / THIẾU SỐ (lỗi 04/12/2026): khách vừa gửi SĐT thiếu hoặc dư số → chỉ gửi 1 câu xin lại số đúng,
+  // bỏ mọi tin AI định gửi (bảng "Em lên đơn ạ", câu "đã nhận thông tin", ảnh...). Địa chỉ khách đã gửi vẫn được lưu bình thường.
+  let badPhoneAsked = false;
+  if (badPhoneNow) {
+    const trBP = pronounsFrom(history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "").reverse().join("\n"), custTextNewest());
+    const recentBotBP = history.filter((m) => m.from !== "customer").slice(-4).map((m) => m.text || "");
+    const askBP = invalidPhoneAsk({
+      kind: badPhoneNow.kind,
+      kh: trBP.kh,
+      tu: trBP.tu,
+      neutral: notesForbidPronouns(currentProduct?.notes),
+      repeat: recentBotBP.some(isBadPhoneAsk),
+    });
+    console.log("Khách gửi SĐT sai/thiếu số → bỏ mọi tin khác, chỉ xin lại số:", badPhoneNow.kind, badPhoneNow.digits, "→", askBP);
+    messages = [askBP];
+    images = [];
+    imageItems = [];
+    imageNote = "";
+    badPhoneAsked = true;
+  }
+  return { messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: badPhoneAsked || deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || cadenceAskAdded || attrAskAfterContactAdded || adviceConfirmAdded || (gaveContactThisTurn && !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim()))), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
 }
 
 /** Nhờ AI viết lại tin trả lời, bắt buộc nói giá trị (chiều dài, size...) mà khách đã đưa đủ số đo nhưng tin nháp chưa nói. */
