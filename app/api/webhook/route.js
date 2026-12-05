@@ -6,7 +6,7 @@
 import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
-import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked } from "@/lib/imageAsk";
+import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -1677,6 +1677,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     ? phoneProblem(currentTexts, { botAskedContact: botAskedInfo })
     : null;
   // Bảng giá: đã đủ SĐT + địa chỉ (và chọn đủ phân loại) → HỆ THỐNG ghép tin tóm tắt đơn đúng giá, bot không tự viết lại
+  // Lỗi 04/12/2026: bảng đơn chỉ có "size 2XL, SL:1", thiếu màu + chiều dài. Nguyên nhân: sumDetail được tính 1 lần từ bản đọc luật của tin khách GỐC
+  // (còn gõ sai chính tả: "dài 75 cm", "ban 1 vay") — sau đó AI dịch lại chính tả / đối chiếu / đọc đơn làm attrNow đủ cả 3 mục nhưng sumDetail vẫn là bản cũ.
+  // → tính lại từ attrNow CUỐI CÙNG ngay trước khi ghép bảng đơn (idempotent: nhánh đọc đơn ở trên cũng tính bằng đúng công thức này).
+  if (attrMode && attrNow) sumDetail = summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1);
   let ladderReady = false;
   let ladderSummary = "";
   if (ladderCtx) {
@@ -1816,6 +1820,22 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       if (hit.length) req.image_ids = hit.slice(0, MAX_IMAGES);
     }
   }
+  // Lỗi 05/12/2026: khách đang hỏi riêng 1 màu rồi nhắn "xem màu / cho xem" → lấy ảnh ĐÚNG màu đó trong kho ảnh (tên ảnh khớp màu), không gửi bừa ảnh mặc định / ảnh tổng hợp.
+  // Khách đòi xem nhiều / tất cả màu ("các màu", "gửi hết", "màu nào") thì không dùng bộ nhớ này. Ảnh màu đó đã gửi rồi thì bỏ qua (để gửi ảnh tổng hợp).
+  const rememberedColorPick = async (pool) => {
+    try {
+      if (!pool || !pool.length || asksAllColors(allCurrent)) return [];
+      const prevCust = attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")).reverse(); // tin khách CŨ (đã loại tin lượt này), mới nhất trước
+      const hit = rememberedColorItems(pool, prevCust);
+      if (!hit.length) return [];
+      const sentSet = await getSentImageUrls(senderId).catch(() => new Set());
+      return hit.filter((x) => !sentSet.has(x.url));
+    } catch (e) {
+      console.error("Lỗi nhớ màu khách đang hỏi (bỏ qua):", e.message);
+      return [];
+    }
+  };
+  const catalogSentRecently = () => history.slice(-8).some((m) => m.from !== "customer" && String(m.text || "").includes("ảnh tổng hợp mẫu mã"));
   if (req?.product_id) {
     const p = products.find((x) => String(x.id) === String(req.product_id));
     if (p) {
@@ -1850,7 +1870,20 @@ async function generateReply(senderId, customerMessage, customerImages, settings
           picked = byColor;
           console.log("Khách nhắc màu cụ thể → chỉ gửi ảnh đúng màu:", byColor.map((x) => `${x.code}(${x.label})`).join(", "));
         } else {
-          picked = req.type === "real" ? rl : req.type === "sample" ? sm : [...sm.slice(0, 2), ...rl.slice(0, 2)];
+          // Khách không nhắc màu trong tin này: nhớ màu khách đang hỏi riêng ở các tin trước (vd "màu đen có không" → "xem màu")
+          const mem = await rememberedColorPick(typePool);
+          // Lỗi 05/12/2026: khách hỏi CHUNG "Xem màu?" mà AI chỉ ghi product_id → trước đây gửi 2 ảnh mẫu đầu (chỉ ra 1 ảnh màu Kem) và
+          // khối ảnh tổng hợp bên dưới bị bỏ qua vì đã có ảnh. Giờ: sản phẩm có ảnh tổng hợp + khách hỏi chung → để khối ảnh tổng hợp gửi.
+          const generalAsk = !modelPhotoAsk && !req.type && (isCatalogQuestion(allCurrent) || parsed?.send_catalog === true || (asksAllColors(allCurrent) && photoWord));
+          if (mem.length) {
+            picked = mem;
+            console.log("Khách xin xem màu, nhớ màu đang hỏi → gửi ảnh đúng màu:", mem.map((x) => `${x.code}(${x.label})`).join(", "));
+          } else if (generalAsk && catalogImageList(p).length && !catalogSentRecently()) {
+            picked = [];
+            console.log("Khách hỏi chung các màu → gửi ảnh tổng hợp, không gửi ảnh mặc định:", allCurrent.slice(0, 80));
+          } else {
+            picked = req.type === "real" ? rl : req.type === "sample" ? sm : [...sm.slice(0, 2), ...rl.slice(0, 2)];
+          }
         }
       }
 
@@ -1883,11 +1916,24 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       currentProduct ||
       (products.length === 1 ? products[0] : null);
     const cat = catalogImageList(cp);
-    const wantCatalog = !blockImages && !modelPhotoAsk && (parsed?.send_catalog === true || isCatalogQuestion(customerMessage));
-    const sentRecently = history
-      .slice(-8)
-      .some((m) => m.from !== "customer" && String(m.text || "").includes("ảnh tổng hợp mẫu mã"));
-    if (cat.length && wantCatalog && !sentRecently) {
+    const wantCatalog = !blockImages && !modelPhotoAsk && (parsed?.send_catalog === true || isCatalogQuestion(customerMessage) || isCatalogQuestion(allCurrent) || (asksAllColors(allCurrent) && photoWord));
+    const sentRecently = catalogSentRecently();
+    // Khách đang hỏi riêng 1 màu rồi nhắn "xem màu" (không đòi xem tất cả) → gửi ảnh đúng màu trong kho ảnh thay vì ảnh tổng hợp
+    let memPick = [];
+    if (wantCatalog && cp) {
+      const lb = cp.imageLabels || {};
+      const pool = [
+        ...(cp.sampleImages || []).map((url, i) => ({ code: `S${i + 1}`, url, label: lb[url] || "" })),
+        ...(cp.realImages || []).map((url, i) => ({ code: `R${i + 1}`, url, label: lb[url] || "" })),
+      ];
+      memPick = (await rememberedColorPick(pool)).slice(0, MAX_IMAGES);
+    }
+    if (memPick.length) {
+      images = memPick.map((x) => x.url);
+      imageItems = memPick.map((x) => ({ url: x.url, title: x.label || cp.name }));
+      imageNote = `📷 [Bot đã gửi ${images.length} ảnh của "${cp.name}": ${memPick.map((x) => x.label).filter(Boolean).join(", ")}]`;
+      console.log("Khách xin xem màu, nhớ màu đang hỏi → gửi ảnh đúng màu:", memPick.map((x) => `${x.code}(${x.label})`).join(", "));
+    } else if (cat.length && wantCatalog && !sentRecently) {
       images = cat;
       imageItems = cat.map((url) => ({ url, title: cp.name }));
       imageNote = `📷 [Bot đã gửi ảnh tổng hợp mẫu mã của "${cp.name}"]`;
