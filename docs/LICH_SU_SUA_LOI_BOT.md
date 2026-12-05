@@ -674,3 +674,26 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
   - Khách chọn thẳng giá trị có trong bảng ("85", "85cm", "không, 85") → nhận bình thường.
   - Dặn AI (`needText`) có nhánh riêng cho trường hợp này; `app/api/webhook/route.js` và tin bồi (`buildAttrAsk`) truyền số đo khách đã cho vào `buildConfirmAsk`.
 - Test: `tests/confirmNeedHeight.test.mjs` (9 test). Toàn bộ: 556 đạt, 19 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.
+
+## 48. Chốt đơn xong bot không tự tắt + bot gửi 2 tin trùng ý khi khách nói số đo (05/12/2026)
+
+### 48a. Chốt đơn xong không tự tắt bot
+- Hiện tượng: khách Đoàn Thủy gửi SĐT, bot gửi bảng "Em lên đơn ạ: ..." nhưng KHÔNG gửi câu "Đơn hàng giao trong khoảng từ 3-4 ngày chị để ý điện thoại giúp em nha" → bot không tắt, khách nhắn tiếp ("Mình dc kiểm tra hàng k đấy bạn", "Hàng chất lượng kém là m trả lại nhé") bot vẫn trả lời.
+- Điều kiện tắt bot (giữ nguyên): bảng đơn đã gửi thành công RỒI câu chốt cũng gửi thành công (`closingSent`) và công tắc `offAfterOrder` không tắt.
+- Nguyên nhân tìm được (log Vercel không có dòng "Đã gửi câu chốt đơn → tắt bot với khách này."):
+  1. **Chính (lỗi code)**: `app/api/webhook/route.js`, vòng `sendTexts` kiểm tra `superseded()` ("khách vừa nhắn thêm → dừng") trước MỖI tin, kể cả câu chốt. Bảng đơn gửi xong, đến lúc gửi câu chốt (chờ giả gõ ~1,25 giây) mà khách nhắn thêm đúng khoảng đó → `return false` → câu chốt bị bỏ, `closingSent` không bao giờ true, và đoạn tắt bot nằm SAU vòng lặp nên bị bỏ luôn. Lượt sau (trả lời tin mới của khách) là tin thường nên không bao giờ gửi lại câu chốt. Khách gõ nhanh ngay sau khi gửi SĐT (khi đang thấy "đang gõ") là hay dính nhất.
+  2. **Phụ (cấu hình/đọc chữ)**: câu chốt chỉ có khi hệ thống đọc ra "số ngày giao" từ ô "Thông tin shop" (`parseDeliveryDays`, `lib/orderContext.js`). Trước đây câu phải có chữ giao/ship/vận chuyển cùng câu với số ngày; kiểu "Ship COD toàn quốc. Thời gian nhận hàng 3-4 ngày" (số ngày ở câu khác, chỉ có chữ "nhận hàng") đọc ra rỗng → không có câu chốt → không tắt bot. Đã loại trừ: bộ lọc "bỏ câu xin lại thông tin" KHÔNG cắt nhầm câu chốt (có chữ "điện thoại" nhưng đã thử, giữ nguyên).
+- Đã sửa:
+  - Câu chốt đi liền sau bảng đơn đã gửi thì LUÔN gửi nốt, không bị `superseded()` chặn (`isClosingLine`).
+  - Việc tắt bot tách thành hàm `turnOffIfClosed()`, gọi cả khi vòng gửi thoát sớm và khi gửi xong.
+  - Khách nhắn tin ngay lúc bot vừa tự tắt (chờ khóa xong thấy bot đã tắt) → báo chủ shop qua Telegram (`notifyBotOffMessage`) thay vì im lặng; tin vẫn lưu để chủ shop trả lời tay.
+  - `parseDeliveryDays` đọc thêm câu có chữ "nhận hàng / tới nơi / đến nơi / về tới" (vẫn bỏ số ngày đổi trả, hoàn, bảo hành...).
+- Không đổi: shop KHÔNG ghi thời gian giao hàng ở đâu cả thì vẫn không có câu chốt, bot không tự tắt (theo thiết kế cũ, test `orderClose.test.mjs`); đơn chỉ "cập nhật" không gửi lại câu chốt.
+- Cách kiểm tra trên Vercel Logs sau khi chốt đơn: phải thấy dòng `Đã gửi câu chốt đơn → tắt bot với khách này.` Không thấy → xem ô Thông tin shop đã có câu "giao hàng 3-4 ngày" chưa.
+
+### 48b. Khách nói "cao 1m55 nặng 45kg, size S vừa k" → bot gửi 2 tin cùng ý
+- Hiện tượng: bot gửi 2 tin liền: "Dạ chị nặng 45kg thì size S là vừa đẹp ạ, đúng với size chị đã chọn rồi nha." và "Dạ chị cao 1m55 nặng 45kg mặc size S dài 85cm là vừa đẹp luôn ạ. Chị cho em xin số điện thoại nhận hàng để em lên đơn nha." — khách đọc thấy lặp, tin 1 còn thiếu chiều cao.
+- Nguyên nhân: khách đã chọn size S rồi nói lại số đo → `lib/bodyChange.js` (mục 04/12) tạo câu báo số đo của hệ thống (mode "report") rồi `route.js` luôn ghép nó lên ĐẦU các tin của AI, kể cả khi AI đã tự nói đúng size/dài theo số đo.
+- Đã sửa: hàm mới `bodyReportRedundant()` (`lib/bodyChange.js`): các tin khác của lượt đã nói đúng giá trị theo số đo cho TẤT CẢ mục cần báo → bỏ câu báo của hệ thống, chỉ gửi tin AI (1 tin gọn: "Dạ chị cao 1m55 nặng 45kg mặc size S dài 85cm là vừa đẹp luôn ạ. Chị cho em xin số điện thoại..."). AI chưa nói giá trị đó (hoặc nói giá trị khác) thì vẫn giữ câu báo như cũ. Trường hợp "có phần khác lựa chọn → hỏi đổi" (mode "ask") không đổi.
+- Test: `tests/orderCloseRobust.test.mjs` (8 test mới), `tests/orderClose.test.mjs` sửa 1 chỗ theo cấu trúc mới. Toàn bộ: 641 đạt, 20 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.
+- Quan sát thêm, CHƯA sửa: khách nhắn "Hàng chất lượng kém là m trả lại nhé" thì bot trả lời mẫu "Dạ vâng, em nhận được thông tin mới của chị rồi ạ, em cập nhật đơn cho chị nha." (câu cập nhật đơn của hệ thống) — không hợp với câu khách đang lo lắng/muốn trả hàng.

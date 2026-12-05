@@ -72,7 +72,7 @@ import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
-import { buildBodyChangeText } from "@/lib/bodyChange";
+import { buildBodyChangeText, bodyReportRedundant } from "@/lib/bodyChange";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
@@ -434,6 +434,10 @@ async function processWebhookBody(body, startedAt) {
         // Trong lúc chờ, chủ shop có thể vừa tắt bot của khách này → kiểm tra lại cho chắc
         if (await isConversationBotOff(senderId).catch(() => false)) {
           console.log("Bot vừa bị tắt cho khách này, bỏ qua:", text);
+          // Bot vừa tự tắt sau khi chốt đơn mà khách nhắn thêm → báo chủ shop (Telegram) để không bỏ sót tin của khách
+          const nameForAlert2 = await getCustomerName(senderId).catch(() => "");
+          await notifyBotOffMessage({ conversationId: senderId, name: nameForAlert2, text: text || "[ảnh]" }).catch(() => {});
+          wantOrderSync = true;
           continue;
         }
         // Chờ xong mà khách đã nhắn thêm tin mới → bỏ lượt này, để tin mới nhất trả lời gộp
@@ -503,6 +507,14 @@ async function processWebhookBody(body, startedAt) {
         let sentCount = 0;
         let orderBlockSent = false; // bảng đơn ("Em lên đơn ạ: ... SĐT ...") đã gửi thành công trong lượt này
         let closingSent = false; // đã gửi xong câu chốt "Đơn hàng giao trong khoảng 3-4 ngày..." → hết việc của bot với khách này
+        // Chốt đơn xong (đã gửi câu giao hàng 3-4 ngày) → TẮT bot với khách này (chủ shop tự lo tiếp; bật lại bằng nút gạt trong khung chat).
+        // Tách thành hàm để gọi được cả khi vòng gửi tin dừng sớm (khách nhắn thêm...) — trước đây thoát sớm là bỏ luôn bước tắt bot.
+        const turnOffIfClosed = async () => {
+          if (!closingSent || settings?.offAfterOrder === false) return;
+          await setConversationBotOff(senderId, true)
+            .then(() => console.log("Đã gửi câu chốt đơn → tắt bot với khách này."))
+            .catch((e) => console.error("Không tắt được bot sau khi chốt đơn:", e.message));
+        };
         const sendTexts = async () => {
           for (let i = 0; i < messages.length; i++) {
             if (i > 0) {
@@ -515,10 +527,14 @@ async function processWebhookBody(body, startedAt) {
             const waitRaw = i > 0 ? delayMs : Math.max(0, delayMs - (Date.now() - typingStartedAt));
             const waitMs = Math.min(waitRaw, Math.max(0, startedAt + 52000 - Date.now())); // không để hàm Vercel (60s) bị cắt giữa chừng
             await sleep(waitMs);
-            // Kiểm tra lần cuối ngay trước khi gửi từng tin
-            if (await superseded()) {
+            // Kiểm tra lần cuối ngay trước khi gửi từng tin.
+            // NGOẠI LỆ: câu chốt đơn "Đơn hàng giao trong khoảng 3-4 ngày..." đi liền SAU bảng đơn đã gửi → luôn gửi nốt.
+            // Lỗi 05/12/2026: khách nhắn thêm đúng lúc giữa bảng đơn và câu chốt → câu chốt bị bỏ, không bao giờ gửi lại → bot không tự tắt.
+            const isClosingLine = orderBlockSent && isOrderClosingMessage(messages[i]);
+            if (!isClosingLine && (await superseded())) {
               console.log("Khách nhắn thêm ngay trước lúc gửi → dừng, chờ tin mới nhất:", text);
               if (i === 0 && openedProductId) await releaseOpening(senderId, openedProductId).catch(() => {});
+              await turnOffIfClosed();
               return false;
             }
             // Chống hỏi lặp. Luật: câu hỏi LẤY THÔNG TIN (màu, size, SĐT, địa chỉ...) mà bot/shop ĐÃ hỏi rồi thì bỏ câu hỏi đó, vẫn gửi phần trả lời.
@@ -585,12 +601,7 @@ async function processWebhookBody(body, startedAt) {
             // Chỉ tính là chốt xong khi BẢNG ĐƠN đã gửi rồi, câu giao hàng 3-4 ngày gửi sau đó
             else if (orderBlockSent && isOrderClosingMessage(messages[i])) closingSent = true;
           }
-          // Chốt đơn xong (đã gửi câu giao hàng 3-4 ngày) → TẮT bot với khách này (chủ shop tự lo tiếp; bật lại bằng nút gạt trong khung chat)
-          if (closingSent && settings?.offAfterOrder !== false) {
-            await setConversationBotOff(senderId, true)
-              .then(() => console.log("Đã gửi câu chốt đơn → tắt bot với khách này."))
-              .catch((e) => console.error("Không tắt được bot sau khi chốt đơn:", e.message));
-          }
+          await turnOffIfClosed();
           if (!sentCount) await fbAction(senderId, "typing_off", pageToken); // bỏ hết câu (toàn câu hỏi quá sớm) → tắt "đang gõ"
           return true;
         };
@@ -2282,7 +2293,15 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     }
   }
   // Câu báo số đo (trùng lựa chọn) đi TRƯỚC các tin còn lại của lượt này
-  if (bodyReportText && !messages.includes(bodyReportText)) messages = [bodyReportText, ...messages];
+  // Lỗi 05/12/2026: khách nói "cao 1m55 nặng 45kg, size S vừa k" → bot gửi 2 tin nói cùng một ý (tin báo số đo của hệ thống + tin AI tư vấn size/dài).
+  // AI đã nói đúng giá trị theo số đo rồi thì bỏ câu báo của hệ thống, chỉ giữ tin AI.
+  if (bodyReportText && !messages.includes(bodyReportText)) {
+    if (bodyReportRedundant(attrNow.bodyChange, { attrs, messages, matchValues })) {
+      console.log("Tin AI đã tư vấn đúng theo số đo khách nói → bỏ câu báo số đo của hệ thống (tránh gửi 2 tin trùng ý):", bodyReportText);
+    } else {
+      messages = [bodyReportText, ...messages];
+    }
+  }
   // CHỐT CHẶN SĐT SAI / THIẾU SỐ (lỗi 04/12/2026): khách vừa gửi SĐT thiếu hoặc dư số → chỉ gửi 1 câu xin lại số đúng,
   // bỏ mọi tin AI định gửi (bảng "Em lên đơn ạ", câu "đã nhận thông tin", ảnh...). Địa chỉ khách đã gửi vẫn được lưu bình thường.
   let badPhoneAsked = false;
