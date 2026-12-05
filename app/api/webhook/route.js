@@ -65,6 +65,7 @@ function mentionsOrderCheck(t) {
   if (/kiểm tra (hàng|sản phẩm|trước|thoải mái)/i.test(x) && !/(đơn|thông tin|địa chỉ|sđt)[^.!?\n]{0,25}(kiểm tra|xem lại)|(kiểm tra|xem lại)[^.!?\n]{0,25}(đơn|thông tin|địa chỉ|sđt)/i.test(x)) return false;
   return ORDER_CHECK_RE.test(x);
 }
+import { aiOverridesConfirm } from "@/lib/aiOverConfirm";
 import { softenPushyChoice, attributesComplete, applyItemsToStatus, productAttributes, attributeStatus, attributeTurnNote, composeVariant, progressedBy, topicsToUnblock, measuredItems, matchValues, reconcileWithReply, nextAttrToAsk, buildAttrAsk, colorCount, summaryDetail, confirmItems, buildConfirmAsk, sanitizeVariant } from "@/lib/attributes";
 import { pickAddressFromTexts } from "@/lib/pickAddress";
 import { aiSaysNotAddress } from "@/lib/addressNet";
@@ -1722,6 +1723,17 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       ? buildBodyChangeText(attrNow.bodyChange, { kh: ladderTone(messages).kh, neutral: notesForbidPronouns(currentProduct?.notes) })
       : "";
   if (bodyReportText) console.log("Khách nói lại số đo, trùng lựa chọn → hệ thống báo lại:", bodyReportText);
+  // Lỗi 05/12/2026: số lạ luật thấy ("01" trong "Chọn 01 chân váy") mà AI đã ghi đúng giá trị hợp lệ → tin AI, không hỏi lại khách (lib/aiOverConfirm.js)
+  if (attrMode && attrNow) {
+    for (const x of confirmItems(attrNow)) {
+      if (!x.fresh) continue;
+      const v = aiOverridesConfirm({ item: x, attrs, reading, customerText: currentTexts.join(" ") });
+      if (!v) continue;
+      const i = attrs.findIndex((a) => a.name === x.attr.name);
+      console.log(`Luật thấy số lạ "${x.pending?.raw}" cho ${x.attr.name} nhưng AI đã ghi ${v} → tin AI, không hỏi lại khách`);
+      attrNow.list[i] = { attr: x.attr, state: "chosen", picked: [v], qtys: null, filledByAi: true };
+    }
+  }
   if (attrMode) {
     const cf = confirmItems(attrNow).find((x) => x.fresh && x.pending?.kind !== "bodyChange");
     if (cf) {
