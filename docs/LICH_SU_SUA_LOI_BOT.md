@@ -707,3 +707,23 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Đã sửa: `app/api/webhook/route.js`, ngay sau khi nhận bản AI viết lại (và sau `fixSizeByWeight`) → chạy `dropKnownBodyAsks(redone, attrNow.body)`; có câu bị bỏ thì ghi log "Bỏ câu xin lại số đo khách đã đưa (trong bản AI viết lại)". Chỉ bỏ câu xin số đo khách ĐÃ đưa; khách mới đưa một nửa (vd chỉ cân nặng) thì vẫn được xin nửa còn lại; không bao giờ bỏ hết tin (bot không im lặng).
 - Test: `tests/redoDropBodyAsk.test.mjs` (3 test, dùng đúng 3 tin thật bot đã gửi). Toàn bộ: 644 đạt, 20 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.
 - Cách kiểm tra trên Vercel Logs: khi khách gõ số đo lạ như "M57N 65kg" thì phải thấy dòng "Bỏ câu xin lại số đo khách đã đưa (trong bản AI viết lại)" và bot không gửi tin xin chiều cao.
+
+## 50. Khách gõ "Kim Thanh Ninh Bình, sđt …" bot vẫn xin lại địa chỉ (06/12/2026)
+- Hiện tượng: shop xin SĐT + địa chỉ, khách trả "Kim Thanh Ninh Bình,sđt 0364799739" (xã/phường + tỉnh). Bot nhận SĐT nhưng gửi "Dạ em nhận được thông tin rồi ạ" + "Em xin thêm địa chỉ nhận hàng nữa nha chị."
+- Nguyên nhân (2 chỗ, đều ở lưới an toàn tự nhặt địa chỉ khi AI không điền / điền "Ninh Bình" bị coi là chỉ nói nơi ở):
+  1. `looksLikeAddressStrict` (`lib/replyDedupe.js`) đòi ≥3 chữ trước tên tỉnh; "Kim Thanh" chỉ có 2 chữ nên không được nhận.
+  2. `hasClearAddressSignal` không bỏ nhãn "sđt/zalo" nên chữ "sđt" đứng sau địa chỉ làm tin không còn "kết thúc bằng tên tỉnh" (hỏng cả "12 Nguyễn Trãi Hà Nội sđt 09…").
+- Đã sửa: bỏ nhãn SĐT trong `hasClearAddressSignal`; thêm `looksLikeAreaProvince` (`lib/replyDedupe.js`): 2-6 chữ nội dung + tên tỉnh/thành ở cuối, không số, không câu hỏi, không nói hàng/giá/số đo/màu, không có chữ "tên"; tỉnh trùng tên người (Hà Nam, Nam Định...) vẫn đòi dấu phẩy. Chỉ dùng trong `pickAddressFromTexts` (`lib/pickAddress.js`, lưới an toàn sau khi shop đã xin địa chỉ), KHÔNG dùng ở chỗ hệ thống tự gửi tin. Chỉ nói tỉnh ("Ninh Bình") vẫn bị coi là chưa đủ địa chỉ.
+- Test: `tests/addressAreaProvince.test.mjs` (6 test).
+- Lưu ý: tên người + tên tỉnh dài ≥2 chữ không có chữ "tên" (vd "Thu Hà Hà Nội") có thể bị nhận nhầm là địa chỉ; chủ shop sẽ thấy trong đơn.
+
+## 51. Khách gõ "dài 92p": bot xin lại chiều cao; khách "vẫn lấy 92cm" bot viết "em đổi" (06/12/2026)
+- Hiện tượng (ca thật, có log): "Màu trắng sai xl dài 92p" → bot xin chiều cao; "Cao 1m62" → bot hỏi đổi 92→85 (đúng thiết kế); "Không, vẫn lấy dài 92cm ạ" → bot viết "Dạ em đổi chân váy dài 92cm cho chị nha." (phải là "giữ").
+- Nguyên nhân:
+  1. Bộ đọc luật không hiểu "92p" (hiểu "92 phân", "92") → báo AI "chiều dài: chưa chọn, xin chiều cao". AI vừa soạn câu xin chiều cao vừa dịch "92p" → "92cm"; hệ thống tính lại trạng thái (chiều dài = chosen 92cm) nhưng KHÔNG có bước bỏ câu xin chiều cao khi mục theo chiều cao đã chọn xong (bước bỏ câu xin chỉ chạy khi khách đã đưa số đo, mục 49).
+  2. Trạng thái đúng (chosen 92cm) nhưng AI lỡ viết "đổi" vì câu hỏi liền trước có chữ "đổi".
+- Đã sửa:
+  - `lib/attributes.js` (`matchValues`): giá trị dạng số có đơn vị cm nhận thêm "92p" / "92 p" (chỉ khi số đúng bằng giá trị trong bảng; "10p nữa" không bị đọc thành 10cm).
+  - `lib/bodyCross.js`: hàm mới `dropUnneededHeightAsks`; `app/api/webhook/route.js` gọi sau bước đối chiếu số đo: mọi mục theo chiều cao (kind height/pair) đã chosen/measured/proposed thì bỏ câu xin chiều cao (cân nặng vẫn giữ nếu chưa có). Log: "Bỏ câu xin chiều cao (mục theo chiều cao khách đã chọn xong)".
+  - `lib/bodyChange.js`: `declinesChange` nhận thêm "vẫn lấy / vẫn giữ / cứ lấy"; hàm mới `fixKeepWording`: câu không phải câu hỏi, có chữ "đổi" và nhắc đúng giá trị CŨ khách giữ (không nhắc giá trị mới, không có chữ "sang") → "đổi" thành "giữ". `route.js` gọi trước khối chặn SĐT sai. Log: "Khách giữ nguyên lựa chọn mà AI viết "đổi" → sửa thành "giữ"".
+- Test: `tests/phanAndKeep.test.mjs` (8 test, dùng đúng các câu thật). Khi bỏ câu xin chiều cao mà AI chưa nhắc chiều dài thì tin còn lại chỉ có câu xác nhận màu/size (không thêm nội dung mới); khi "92p" đọc đúng ngay từ đầu thì AI tự xác nhận đủ và xin SĐT/địa chỉ.

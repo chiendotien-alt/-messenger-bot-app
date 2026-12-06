@@ -4,7 +4,7 @@
 //   https://your-domain.com/api/webhook
 
 import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
-import { crossCheckBody, applyCrossBody, dropKnownBodyAsks } from "@/lib/bodyCross";
+import { crossCheckBody, applyCrossBody, dropKnownBodyAsks, dropUnneededHeightAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
 import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi } from "@/lib/intentLabel";
@@ -72,7 +72,7 @@ import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
-import { buildBodyChangeText, bodyReportRedundant } from "@/lib/bodyChange";
+import { buildBodyChangeText, bodyReportRedundant, parseChangePairs, fixKeepWording } from "@/lib/bodyChange";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
@@ -1525,6 +1525,12 @@ async function generateReply(senderId, customerMessage, customerImages, settings
         console.log("Bỏ câu xin lại số đo khách đã đưa:", ded.dropped.join(" | "));
         messages = ded.messages;
       }
+      // Lỗi 06/12/2026: khách gõ "dài 92p" → AI xin chiều cao dù chiều dài đã chọn (sau khi dịch chính tả hệ thống mới biết) → bỏ câu xin thừa
+      const dedH = dropUnneededHeightAsks(messages, attrNow);
+      if (dedH.dropped.length) {
+        console.log("Bỏ câu xin chiều cao (mục theo chiều cao khách đã chọn xong):", dedH.dropped.join(" | "));
+        messages = dedH.messages;
+      }
     } catch (e) {
       console.error("Lỗi đối chiếu số đo (bỏ qua):", e.message);
     }
@@ -2313,6 +2319,23 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       console.log("Tin AI đã tư vấn đúng theo số đo khách nói → bỏ câu báo số đo của hệ thống (tránh gửi 2 tin trùng ý):", bodyReportText);
     } else {
       messages = [bodyReportText, ...messages];
+    }
+  }
+  // Lỗi 06/12/2026: khách trả lời "không đổi, vẫn lấy dài 92cm" thì tin xác nhận phải nói "giữ", không phải "đổi" (AI hay viết nhầm)
+  if (attrMode && attrNow) {
+    try {
+      const lastBot = [...(history || [])].reverse().find((m) => m.from !== "customer");
+      const pairsKeep = lastBot ? parseChangePairs(lastBot.text || "") : [];
+      if (pairsKeep.length) {
+        const keptNow = attrNow.list.filter((x) => x.state === "chosen").flatMap((x) => x.picked || []);
+        const fk = fixKeepWording(messages, pairsKeep, keptNow);
+        if (fk.fixed.length) {
+          console.log("Khách giữ nguyên lựa chọn mà AI viết \"đổi\" → sửa thành \"giữ\":", fk.fixed.join(" | "));
+          messages = fk.messages;
+        }
+      }
+    } catch (e) {
+      console.error("Lỗi sửa chữ đổi/giữ (bỏ qua):", e.message);
     }
   }
   // CHỐT CHẶN SĐT SAI / THIẾU SỐ (lỗi 04/12/2026): khách vừa gửi SĐT thiếu hoặc dư số → chỉ gửi 1 câu xin lại số đúng,
