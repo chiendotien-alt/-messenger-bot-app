@@ -697,3 +697,13 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Đã sửa: hàm mới `bodyReportRedundant()` (`lib/bodyChange.js`): các tin khác của lượt đã nói đúng giá trị theo số đo cho TẤT CẢ mục cần báo → bỏ câu báo của hệ thống, chỉ gửi tin AI (1 tin gọn: "Dạ chị cao 1m55 nặng 45kg mặc size S dài 85cm là vừa đẹp luôn ạ. Chị cho em xin số điện thoại..."). AI chưa nói giá trị đó (hoặc nói giá trị khác) thì vẫn giữ câu báo như cũ. Trường hợp "có phần khác lựa chọn → hỏi đổi" (mode "ask") không đổi.
 - Test: `tests/orderCloseRobust.test.mjs` (8 test mới), `tests/orderClose.test.mjs` sửa 1 chỗ theo cấu trúc mới. Toàn bộ: 641 đạt, 20 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.
 - Quan sát thêm, CHƯA sửa: khách nhắn "Hàng chất lượng kém là m trả lại nhé" thì bot trả lời mẫu "Dạ vâng, em nhận được thông tin mới của chị rồi ạ, em cập nhật đơn cho chị nha." (câu cập nhật đơn của hệ thống) — không hợp với câu khách đang lo lắng/muốn trả hàng.
+
+## 49. Khách gõ "M57N 65kg": bot tư vấn xong vẫn xin lại chiều cao (06/12/2026)
+- Hiện tượng: khách nhắn "M57N 65kg" (M57N = cao 1m57, nặng). Bot trả lời đúng "Dạ chị cao 1m57 nặng 65kg thì mặc size XL và chân váy dài 85cm là vừa đẹp ạ." rồi gửi thêm "Em xin chiều cao để chọn chiều dài váy nha chị?" và "Chị chọn được chân váy màu nào chưa ạ".
+- Nguyên nhân: bộ đọc luật không hiểu "M57N" là chiều cao nên báo AI "chiều dài váy: CHƯA có chiều cao, hãy xin chiều cao". AI hiểu đúng chính tả nhưng vẫn làm theo, nên vừa tư vấn vừa xin chiều cao.
+  1. Lượt đầu: hệ thống bắt được và BỎ câu xin (log "Bỏ câu xin lại số đo khách đã đưa").
+  2. Hệ thống thấy tin chưa nói chiều dài váy → nhờ AI viết lại (`retryForAdvice`). AI viết lại vẫn nhận trạng thái cũ nên chèn lại câu xin chiều cao.
+  3. Bản viết lại thay thẳng `messages` mà KHÔNG qua bộ lọc `dropKnownBodyAsks` nữa → câu xin lọt ra khách.
+- Đã sửa: `app/api/webhook/route.js`, ngay sau khi nhận bản AI viết lại (và sau `fixSizeByWeight`) → chạy `dropKnownBodyAsks(redone, attrNow.body)`; có câu bị bỏ thì ghi log "Bỏ câu xin lại số đo khách đã đưa (trong bản AI viết lại)". Chỉ bỏ câu xin số đo khách ĐÃ đưa; khách mới đưa một nửa (vd chỉ cân nặng) thì vẫn được xin nửa còn lại; không bao giờ bỏ hết tin (bot không im lặng).
+- Test: `tests/redoDropBodyAsk.test.mjs` (3 test, dùng đúng 3 tin thật bot đã gửi). Toàn bộ: 644 đạt, 20 lỗi sẵn có (giống hệt bản gốc upload), không có lỗi mới.
+- Cách kiểm tra trên Vercel Logs: khi khách gõ số đo lạ như "M57N 65kg" thì phải thấy dòng "Bỏ câu xin lại số đo khách đã đưa (trong bản AI viết lại)" và bot không gửi tin xin chiều cao.

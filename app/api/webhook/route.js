@@ -2061,8 +2061,21 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       console.log("Chưa tư vấn giá trị cho:", lacking.map((x) => x.attr.name).join(", "), "→ nhờ AI viết lại");
       const redo = await retryForAdvice(finalPrompt, contents, deadline, apiKeys, hardDeadline, lacking, messages, askContact, groqPrompt, customerSeq);
       const redoText = redo.join(" ");
-      if (redo.length && lacking.every((x) => matchValues(x.attr, redoText).length)) messages = fixSizeByWeight(keepCustomerOrder(redo));
-      else console.warn("Viết lại vẫn chưa có giá trị cần tư vấn → giữ tin cũ.");
+      if (redo.length && lacking.every((x) => matchValues(x.attr, redoText).length)) {
+        let redone = fixSizeByWeight(keepCustomerOrder(redo));
+        // Lỗi 06/12/2026: khách gõ "M57N 65kg" → bản AI viết lại vẫn chèn "Em xin chiều cao để chọn chiều dài váy nha chị?" (AI còn nhớ trạng thái cũ "chưa có chiều cao")
+        // và tin viết lại thay thẳng tin cũ nên không qua bộ lọc bỏ câu xin số đo khách đã đưa → lọc lại ở đây.
+        try {
+          const dedRedo = dropKnownBodyAsks(redone, attrNow.body);
+          if (dedRedo.dropped.length) {
+            console.log("Bỏ câu xin lại số đo khách đã đưa (trong bản AI viết lại):", dedRedo.dropped.join(" | "));
+            redone = dedRedo.messages;
+          }
+        } catch (e) {
+          console.error("Lỗi lọc câu xin số đo ở bản viết lại (bỏ qua):", e.message);
+        }
+        messages = redone;
+      } else console.warn("Viết lại vẫn chưa có giá trị cần tư vấn → giữ tin cũ.");
     }
     // CHỐT CHẶN: đã tư vấn xong giá trị cuối mà tin trả lời chưa xin SĐT/địa chỉ → tự thêm câu xin
     if (askContact && due.length && messages.length) {
