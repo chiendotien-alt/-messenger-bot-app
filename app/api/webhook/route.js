@@ -13,7 +13,7 @@ import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
 import { contactAskEvery, contactAskDue, cadenceContactAsk } from "@/lib/contactCadence";
 import { ambiguousMNumber, mNumberClarifyAsk } from "@/lib/mNumber";
 import { sizeAdviceFor, sizeAdviceNote, fixSizeInMessages } from "@/lib/sizeByWeight";
-import { ruleRows, pickRewrites, applyRewritesToTexts, rewriteTurnNote } from "@/lib/customerRewrite";
+import { ruleRows, pickRewrites, applyRewritesToTexts, rewriteTurnNote, dotsToSpaces } from "@/lib/customerRewrite";
 import { orderByCustomerSequence } from "@/lib/replyOrder";
 import { classifyContactMessage, shouldReleaseHold, contactAiEnabled } from "@/lib/contactKind";
 import { createHmac, timingSafeEqual } from "crypto";
@@ -1223,9 +1223,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // ---- BẢNG THUỘC TÍNH của sản phẩm (Màu / Chiều dài / Size...): hệ thống TỰ đối chiếu cuộc chat xem khách đã chọn mục nào, còn thiếu mục nào ----
   const attrs = productAttributes(currentProduct);
   const attrMode = attrs.length > 0;
-  const attrCurrent = [String(customerMessage || ""), ...(pendingMsgs || []).map((m) => (typeof m === "string" ? m : m?.text || ""))].filter((t) => t.trim());
+  // (07/12/2026) khách gõ dính chữ bằng dấu chấm ("Chiều.cao.1m60.nang.51..em.lay.size.M") → đổi dấu chấm thành dấu cách cho các luật đọc được
+  const attrCurrent = [String(customerMessage || ""), ...(pendingMsgs || []).map((m) => (typeof m === "string" ? m : m?.text || ""))].map(dotsToSpaces).filter((t) => t.trim());
   // Tin khách ở các lượt trước đã được AI dịch lại đúng chính tả (messages.text_norm) → luật đọc bản đó (xem lib/customerRewrite.js)
-  const attrHistory = ruleRows(history.filter((m) => !(m.from === "customer" && attrCurrent.includes(String(m.text || "")))));
+  const attrHistory = ruleRows(history.filter((m) => !(m.from === "customer" && attrCurrent.includes(dotsToSpaces(String(m.text || ""))))));
   // Các tin MỚI của khách lượt này: dặn AI viết lại đúng chính tả (trường khach_viet_lai) — id để lưu lại bản đã dịch
   const rewriteTargets = (pendingMsgs || []).map((m) => ({ id: m?.id ?? null, text: String(typeof m === "string" ? m : m?.text || "") })).filter((t) => t.text.trim());
   if (!rewriteTargets.length && String(customerMessage || "").trim()) rewriteTargets.push({ id: null, text: String(customerMessage) });

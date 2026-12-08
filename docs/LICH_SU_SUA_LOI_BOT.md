@@ -727,3 +727,16 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
   - `lib/bodyCross.js`: hàm mới `dropUnneededHeightAsks`; `app/api/webhook/route.js` gọi sau bước đối chiếu số đo: mọi mục theo chiều cao (kind height/pair) đã chosen/measured/proposed thì bỏ câu xin chiều cao (cân nặng vẫn giữ nếu chưa có). Log: "Bỏ câu xin chiều cao (mục theo chiều cao khách đã chọn xong)".
   - `lib/bodyChange.js`: `declinesChange` nhận thêm "vẫn lấy / vẫn giữ / cứ lấy"; hàm mới `fixKeepWording`: câu không phải câu hỏi, có chữ "đổi" và nhắc đúng giá trị CŨ khách giữ (không nhắc giá trị mới, không có chữ "sang") → "đổi" thành "giữ". `route.js` gọi trước khối chặn SĐT sai. Log: "Khách giữ nguyên lựa chọn mà AI viết "đổi" → sửa thành "giữ"".
 - Test: `tests/phanAndKeep.test.mjs` (8 test, dùng đúng các câu thật). Khi bỏ câu xin chiều cao mà AI chưa nhắc chiều dài thì tin còn lại chỉ có câu xác nhận màu/size (không thêm nội dung mới); khi "92p" đọc đúng ngay từ đầu thì AI tự xác nhận đủ và xin SĐT/địa chỉ.
+
+## 52. Khách gõ dính chữ bằng dấu chấm "Chiều.cao.1m60.nang.51..em.lay.size.M": bot xin lại chiều cao (07/12/2026)
+- Hiện tượng: khách (gõ mọi tin kiểu "Vậy.co.tui.k.") trả lời lúc shop xin chiều cao cân nặng. Bot trả "Dạ chị cao 1m60 nặng 51kg thì mặc size M là vừa đẹp ạ" (đúng) nhưng sau đó vẫn có tin "Váy em có 3 chiều dài 75 -85 -95cm Chị cho em xin chiều cao để chọn chân váy phù hợp ạ?" (câu hỏi bồi chủ shop viết sẵn cho chiều dài váy; log có tin bot gửi lúc 21:45).
+- Nguyên nhân (2 chỗ):
+  1. Luật đọc số đo/thuộc tính không đọc được tin dính dấu chấm (log: "Chiều dài váy=missing") → AI soạn thêm tin xin chiều cao ngay lượt đó (bị bộ lọc "hỏi lại quá sớm" bỏ nhờ may), và tin bồi sau đó đọc lại bằng luật nên vẫn tưởng khách chưa đưa chiều cao.
+  2. Hệ thống ĐÃ có cơ chế nhớ cách AI đọc (AI viết "khach_viet_lai" → lưu `messages.text_norm` → mọi luật, tin bồi, tạo đơn đọc bản đó). Lần này bản AI viết lại ("Chiều cao 1m60 nặng 51kg em lấy size M" = 9 chữ) bị `acceptRewrite` (`lib/customerRewrite.js`) loại vì đếm "chữ" theo khoảng trắng: tin gốc dính dấu chấm chỉ là 1 chữ → coi là "AI viết thêm cả đoạn" (giới hạn +4 chữ). Log lượt đó cũng không có dòng "AI dịch lại chính tả khách".
+- Đã sửa:
+  - `lib/customerRewrite.js`: `acceptRewrite` đếm theo từng cụm chữ/số (bỏ dấu câu) thay vì theo khoảng trắng; các kiểm tra chống bịa số / mất số giữ nguyên.
+  - `lib/customerRewrite.js`: hàm mới `dotsToSpaces` (đổi dấu chấm giữa chữ-chữ / chữ-số / số-chữ thành dấu cách, chỉ khi tin có ≥3 chỗ dính; không đụng số thập phân "1.62m", giá "195.000đ", SĐT, email, link) và `ruleRows` dùng nó cho tin khách chưa có `text_norm` → tin bồi, tạo đơn và các lượt sau đọc được cả tin cũ đã lưu.
+  - `app/api/webhook/route.js`: tin khách của lượt hiện tại (`attrCurrent`) cũng được đổi dấu chấm trước khi luật đọc → AI nhận trạng thái đúng ("chiều dài: đã có chiều cao 1m60") ngay từ đầu, không xin lại chiều cao.
+  - Tin gốc trong kho dữ liệu và trang quản trị GIỮ NGUYÊN (chỉ luật đọc bản đã đổi).
+- Test: `tests/dotJoined.test.mjs` (6 test, dùng đúng câu thật).
+- Kiểm tra trên Vercel Logs: khách gõ dính dấu chấm thì thuộc tính phải ra "Chiều dài váy=measured" ngay lượt đầu (không còn "missing") và có dòng "AI dịch lại chính tả khách: … → …".
