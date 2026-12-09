@@ -73,6 +73,7 @@ import { buildAdviceConfirm } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
 import { buildBodyChangeText, bodyReportRedundant, parseChangePairs, fixKeepWording } from "@/lib/bodyChange";
+import { lengthAdviceFor, lengthAdviceNote, fixLengthInMessages } from "@/lib/lengthByHeight";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
@@ -1249,6 +1250,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       const adv = sizeAdviceFor(attrs, attrNow, sizeMsgs(attrCurrent), attrCurrent);
       sizeNote = sizeAdviceNote(adv);
       if (adv.length) console.log("---- Size theo bảng cân nặng:", adv.map((x) => `${x.kg}kg → ${x.attr.name}=${x.label}`).join(" | "));
+      // CHIỀU DÀI THEO BẢNG CHIỀU CAO (08/12/2026): khách cao 1m49 mà AI nói dài 85cm (bảng ghi 75cm: 1m40–1m50) → hệ thống tính và dặn thẳng AI (lib/lengthByHeight.js)
+      const ladv = lengthAdviceFor(attrs, attrNow, sizeMsgs(attrCurrent), attrCurrent);
+      sizeNote += lengthAdviceNote(ladv);
+      if (ladv.length) console.log("---- Chiều dài theo bảng chiều cao:", ladv.map((x) => `${x.cm}cm → ${x.attr.name}=${x.label}`).join(" | "));
     } catch (e) {
       console.error("Lỗi tính size theo cân nặng (bỏ qua):", e.message);
     }
@@ -1495,10 +1500,19 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     try {
       const adv = sizeAdviceFor(attrs, attrNow, sizeMsgs(attrCurrentRule), attrCurrentRule);
       const fx = fixSizeInMessages(msgs, adv);
+      let outMsgs = msgs;
       if (fx.changes.length) {
         console.log("Sửa size AI nói sai theo bảng cân nặng:", fx.changes.map((c) => `${c.from} → ${c.to}`).join(", "), "(khách " + adv.map((x) => x.kg + "kg").join("/") + ")");
-        return fx.messages;
+        outMsgs = fx.messages;
       }
+      // (08/12/2026) tương tự cho CHIỀU DÀI theo chiều cao: AI nói dài 85cm trong khi khách cao 1m49 (bảng: 75cm) → đổi lại đúng
+      const ladv = lengthAdviceFor(attrs, attrNow, sizeMsgs(attrCurrentRule), attrCurrentRule);
+      const fl = fixLengthInMessages(outMsgs, ladv);
+      if (fl.changes.length) {
+        console.log("Sửa chiều dài AI nói sai theo bảng chiều cao:", fl.changes.map((c) => `${c.from} → ${c.to}`).join(", "), "(khách " + ladv.map((x) => x.cm + "cm").join("/") + ")");
+        outMsgs = fl.messages;
+      }
+      if (outMsgs !== msgs) return outMsgs;
     } catch (e) {
       console.error("Lỗi sửa size theo cân nặng (bỏ qua):", e.message);
     }

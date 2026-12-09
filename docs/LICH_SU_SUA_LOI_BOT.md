@@ -740,3 +740,26 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
   - Tin gốc trong kho dữ liệu và trang quản trị GIỮ NGUYÊN (chỉ luật đọc bản đã đổi).
 - Test: `tests/dotJoined.test.mjs` (6 test, dùng đúng câu thật).
 - Kiểm tra trên Vercel Logs: khách gõ dính dấu chấm thì thuộc tính phải ra "Chiều dài váy=measured" ngay lượt đầu (không còn "missing") và có dòng "AI dịch lại chính tả khách: … → …".
+
+## 53. Khách trả lời "Gửi màu kem ạ" (chốt màu) mà bot gửi ảnh tổng hợp tất cả màu (08/12/2026)
+- Hiện tượng: shop hỏi "Chị đã chọn được màu chân váy nào chưa ạ?", khách nhắn "Gửi màu kem ạ". AI hiểu đúng là chốt kem ("da em lấy màu kem cho chị nha" + xin SĐT/địa chỉ) nhưng bot còn gửi thêm ảnh tổng hợp 8 màu. Log: "Gửi ảnh tổng hợp mẫu mã cho khách: Gửi màu kem a".
+- Nguyên nhân: `isCatalogQuestion` (`lib/products.js`) coi cụm "gui mau / xem mau / xin mau" là xin bảng màu, kể cả khi liền sau là tên 1 màu cụ thể ("gửi màu kem"). Luật theo từ khóa này chạy bất kể AI ghi nhãn gì.
+- Đã sửa: "gửi / xem / xin màu" + tên màu cụ thể (trắng, đen, kem, vàng, xanh, hồng, đỏ, cam, tím, nâu, ghi, xám, bạc, nude, rêu) KHÔNG còn là xin bảng màu. "Gửi màu ạ", "gửi màu cho mình xem", "gửi bảng màu", "có mấy màu"... vẫn gửi ảnh tổng hợp như cũ.
+- Test: `tests/catalogColor.test.mjs` (3 test).
+
+## 54. Khách chốt "lấy XL" trong tin dài mà đơn ghi size L cũ (08/12/2026)
+- Hiện tượng: khách "60kg mặc size mấy" (bot: size L, khách im lặng = đồng ý ngầm), rồi nhắn "Chị lấy 1xanh 1đen dài 75 cm lấy XL". AI xác nhận đúng "size XL" nhưng tin báo đơn ghi "size L" cho cả 2 váy; khách phải nhắn lại "Chị lấy XL".
+- Nguyên nhân: `matchValues` (`lib/attributes.js`) chỉ nhận size chữ nhắn trơn ("XL", "M") khi tin ≤ 6 chữ hoặc shop vừa hỏi size; tin này dài hơn nên "XL" không được đọc, trạng thái vẫn là L (đồng ý ngầm trước đó). Bản AI đọc đơn (XL) bị coi là mâu thuẫn với luật (L) → `readOrder` (`lib/orderItems.js`) bỏ AI, dùng luật → size L.
+- Đã sửa: size NHIỀU chữ (XL, 2XL, XXL, XS...) nhận cả khi nhắn trơn trong tin dài (không thể là viết tắt "mình"); size một chữ (S, M, L) trong tin dài vẫn chỉ nhận khi có chữ "size" hoặc tin ngắn.
+- Kiểm tra bằng đúng ca: trước khi sửa `verdict: conflict` → đơn size L; sau khi sửa `verdict: ai_filled` → "1x XL 75cm Xanh + 1x XL 75cm Đen".
+- Test: `tests/bareXl.test.mjs` (3 test).
+- Lưu ý (chưa sửa): luật chưa đọc "1xanh", "1đen" (số lượng dính liền tên màu) nên trạng thái màu vẫn "missing"; đơn đúng màu là nhờ bản đọc của AI.
+
+## 55. Khách cao 1m49 mà bot tư vấn dài 85cm (bảng ghi 75cm: 1m40–1m50) (08/12/2026)
+- Hiện tượng: khách "Cao 1m49 nặng 48k ..." → bot "chị cao 1m49 nặng 48kg thì mặc size M và lấy váy dài 85cm là vừa đẹp ạ" (size M đúng, chiều dài sai); khách hỏi lại "85 có dài quá kg".
+- Nguyên nhân: size theo cân nặng đã có bước hệ thống tự tính + sửa AI từ 25/11 (`lib/sizeByWeight.js`) nhưng chiều dài theo chiều cao chưa có bước tương đương, AI tự đọc ô "Cách chọn" rồi so số nên nhầm ở sát mốc 1m50.
+- Đã sửa: file mới `lib/lengthByHeight.js` (cùng cách với size): đọc bảng chiều cao → chiều dài bằng `heightRanges` có sẵn; (1) `lengthAdviceNote` dặn thẳng AI "khách cao 1m49 → Chiều dài váy = 75cm (khoảng 1m40–1m50)"; (2) `fixLengthInMessages` sửa câu AI nói ĐÚNG MỘT chiều dài khác bảng. Nối trong `route.js` cạnh bước size (cả đường viết lại tin). Log: "---- Chiều dài theo bảng chiều cao: 149cm → Chiều dài váy=75cm", "Sửa chiều dài AI nói sai theo bảng chiều cao: 85cm → 75cm".
+- Không sửa khi: khách đã chọn chiều dài; khách tự nhắc một chiều dài trong lượt (kể cả nhắn trơn "85 có dài quá kg"); khách đang nói chuyện dài/ngắn/đổi ("dài hơn có không"); câu có dấu ?; câu liệt kê nhiều chiều dài ("75 -85 -92cm"); số không có đơn vị cm.
+- Mốc kiểm tra: 1m45/1m49/1m50 → 75cm; 1m51/1m57/1m62/1m64 → 85cm; 1m65/1m70 → 92cm.
+- Test: `tests/lengthByHeight.test.mjs` (7 test).
+- Toàn bộ test (đã `npm ci`): 737 đạt, 17 lỗi có sẵn giống hệt bản gốc upload (718 test, 701 đạt, 17 lỗi): các test khóa key/model Gemini và `aiRecognized` (khach_da_cho). Khi chưa cài thư viện (thiếu `@vercel/blob`) thì có thêm vài test không chạy được, không liên quan.
