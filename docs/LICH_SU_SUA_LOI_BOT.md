@@ -774,3 +774,14 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
   - `lib/attributes.js` (`matchValues`): số lượng 1 chữ số dính liền tên màu ("1xanh 1đen", "2den 1trang") được nhận, kèm số lượng (trước đây luật đọc màu = missing và bản AI bị loại vì "khách không hề nhắc Đen"). Số 2 chữ số dính liền ("12xanh") không tính.
 - Test: `tests/aiBeatsImplicit.test.mjs` (7 test) và 1 test thêm trong `tests/bareXl.test.mjs`.
 - Toàn bộ test: 762 test, 745 đạt, 17 lỗi có sẵn giống hệt bản gốc upload.
+
+## 57. Số nhà "190/11" bị đọc là chiều cao 1m90 → bot hỏi đổi chiều dài 75cm sang 92cm (09/12/2026)
+- Hiện tượng (khách Huỳnh Túy Loan, đơn #506): khách đã chốt size S, dài 75cm, 2 váy (trắng + đen). Khi gửi địa chỉ "190/11 Phan Văn Trị P 12 Q Bình Thạnh TpHCM .NAY là Phường Bình Thạnh .0909982494", bot trả lời "chị cao 1m90 thì dài 92cm hợp với chị ạ... chị có muốn đổi từ dài 75cm sang dài 92cm không ạ?"; đơn bị gắn cảnh báo "Cần xác minh: chiều dài váy 75cm/92cm"; chủ shop phải nhắn tay "dạ em nhắn nhầm ạ".
+- Log: "Khách nói lại số đo, khác lựa chọn đã chốt => hệ thống bơi lại + hỏi đổi: Chiều dài váy: 75cm→92cm" và "Chiều dài váy=confirm(92cm)".
+- Nguyên nhân: `HEIGHT_TEXT_RE` (`lib/replyDedupe.js`) có nhánh đọc kiểu cao/nặng "165/55" (3 chữ số 130–199, dấu / hoặc -, rồi số 2–3 chữ số). Số nhà "190/11" khớp nhánh này → 190cm. `heightsIn` (`lib/bodyRules.js`) → `bodyRestated` → `evalBodyChange` (`lib/bodyChange.js`) coi là khách nói lại số đo.
+- Đã sửa:
+  - `lib/replyDedupe.js`: nhánh "/" chỉ nhận khi số sau dấu / là cân nặng hợp lý (30–160) và KHÔNG theo sau là chữ địa chỉ (đường, phố, phường, quận, ngõ, hẻm, xã, huyện, tp, p, q). "190/11", "150/22", "160/9" không còn khớp.
+  - `lib/bodyRules.js` (`heightsIn`): tin có dấu hiệu địa chỉ/SĐT (đường, phường, quận, ngõ, hẻm, tp/tphcm, P12/Q1, SĐT 10 số, "địa chỉ"...) thì số trần kiểu "175/55 Phan Văn Trị" là số nhà, bỏ qua. Số đo có đơn vị ("1m65", "165cm", "cao 165") trong tin địa chỉ vẫn đọc bình thường.
+- Test: `tests/addressNotHeight.test.mjs` (4 test: đúng câu thật, các kiểu số nhà khác, "165/55" / "160/50 mặc size gì" / "155-48" vẫn đọc đúng, `HEIGHT_TEXT_RE`).
+- Toàn bộ test: 766 test, 749 đạt, 17 lỗi có sẵn giống hệt trước đó (khóa key/model Gemini và `aiRecognized`).
+- Hạn chế: số nhà trần 3 chữ số + cân nặng thật (vd "190/55" không kèm chữ địa chỉ nào) vẫn có thể bị đọc là cao/nặng; hiếm gặp vì tin địa chỉ gần như luôn có tên đường/phường/SĐT.
