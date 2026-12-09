@@ -44,3 +44,12 @@ test("ca thật: 60kg bot nói L, khách chốt 'lấy XL' → trạng thái chu
   assert.deepEqual(st.list[0].picked, ["XL"]);
   assert.deepEqual(st.list[1].picked, ["75cm"]);
 });
+
+test("số lượng dính liền tên màu '1xanh 1đen' / '2den 1trang' → đọc đúng màu và số lượng (trước đây trạng thái màu = missing)", () => {
+  const color = attrs[2];
+  assert.deepEqual(matchValues(color, "Chị lấy 1xanh 1đen dài 75 cm lấy XL"), ["Xanh", "Đen"]);
+  const st = attributeStatus(attrs, [], ["2den 1trang"], "");
+  assert.equal(st.list[2].state, "chosen");
+  assert.deepEqual(st.list[2].qtys, { Trắng: 1, Đen: 2 });
+  assert.deepEqual(matchValues(color, "ngõ 12xanh"), []); // số 2 chữ số dính liền không phải số lượng
+});

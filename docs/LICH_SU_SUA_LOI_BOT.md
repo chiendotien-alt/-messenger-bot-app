@@ -763,3 +763,14 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Mốc kiểm tra: 1m45/1m49/1m50 → 75cm; 1m51/1m57/1m62/1m64 → 85cm; 1m65/1m70 → 92cm.
 - Test: `tests/lengthByHeight.test.mjs` (7 test).
 - Toàn bộ test (đã `npm ci`): 737 đạt, 17 lỗi có sẵn giống hệt bản gốc upload (718 test, 701 đạt, 17 lỗi): các test khóa key/model Gemini và `aiRecognized` (khach_da_cho). Khi chưa cài thư viện (thiếu `@vercel/blob`) thì có thêm vài test không chạy được, không liên quan.
+
+## 56. Luật mới: mục luật chỉ ghi "chọn ngầm" mà AI đọc khác → theo AI (yêu cầu chủ shop 09/12/2026) + nhận màu dính số lượng
+- Yêu cầu: ca mục 54 (shop tư vấn size L, khách nhắn tiếp không phản đối, rồi "…lấy XL"): "AI đọc mà khách không phản bác thì coi như AI đúng và lấy theo AI".
+- Cách hoạt động trước đây: `readOrder` (`lib/orderItems.js`) so bản AI đọc đơn với bản luật; khác nhau → `conflict` → luật thắng (size L ngầm).
+- Đã sửa:
+  - `lib/attributes.js`: `status.list[i].by` cho biết mục đã chọn theo cách nào ("accepted" = chọn ngầm: shop tư vấn size/chiều dài, khách nhắn tiếp không phản đối; "customer" = khách tự nói; "confirmed" = khách đồng ý rõ).
+  - `lib/orderItems.js`: hàm `aiBeatsImplicit`. Khi mâu thuẫn mà MỌI chỗ khác biệt đều ở mục "chọn ngầm" → `ai_filled`, dùng bản AI (ghi chú: "luật chỉ ghi chọn ngầm (khách không nói) → theo AI vì khách không phản đối"). Điều kiện chặt: (1) giá trị AI khác phải có chữ của KHÁCH làm căn cứ (không tính lời shop) — AI tự bịa vẫn bị loại `ai_invalid`; (2) các mục còn lại luật đã đọc thì AI phải bao trùm; (3) AI không được ghi ít món/số lượng hơn luật; (4) mục "chọn ngầm" mà AI bỏ trống thì giữ như cũ.
+  - Mục khách TỰ NÓI rõ ("size L") mà AI ghi khác → vẫn là mâu thuẫn, theo luật như cũ (khách đã gõ rõ thì luật đúng).
+  - `lib/attributes.js` (`matchValues`): số lượng 1 chữ số dính liền tên màu ("1xanh 1đen", "2den 1trang") được nhận, kèm số lượng (trước đây luật đọc màu = missing và bản AI bị loại vì "khách không hề nhắc Đen"). Số 2 chữ số dính liền ("12xanh") không tính.
+- Test: `tests/aiBeatsImplicit.test.mjs` (7 test) và 1 test thêm trong `tests/bareXl.test.mjs`.
+- Toàn bộ test: 762 test, 745 đạt, 17 lỗi có sẵn giống hệt bản gốc upload.
