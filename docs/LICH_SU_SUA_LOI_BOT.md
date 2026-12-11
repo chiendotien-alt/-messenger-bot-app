@@ -785,3 +785,12 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Test: `tests/addressNotHeight.test.mjs` (4 test: đúng câu thật, các kiểu số nhà khác, "165/55" / "160/50 mặc size gì" / "155-48" vẫn đọc đúng, `HEIGHT_TEXT_RE`).
 - Toàn bộ test: 766 test, 749 đạt, 17 lỗi có sẵn giống hệt trước đó (khóa key/model Gemini và `aiRecognized`).
 - Hạn chế: số nhà trần 3 chữ số + cân nặng thật (vd "190/55" không kèm chữ địa chỉ nào) vẫn có thể bị đọc là cao/nặng; hiếm gặp vì tin địa chỉ gần như luôn có tên đường/phường/SĐT.
+
+## 58. "Sz 2XL: 1 váy xanh 1 váy đen" mà bảng đơn mất size và chiều dài (11/12/2026)
+- Hiện tượng: khách gửi địa chỉ + "Sz 2XL :1 váy xanh 1 váy đen" → đơn chỉ ghi "Màu xanh, SL:1 / Màu đen, SL:1"; khách phải nhắn lại "Sz 2XL shop ơi" (lúc đó bot đã tự tắt sau chốt đơn, đúng cài đặt).
+- Nguyên nhân: đơn nhiều món được tách từ chữ "1 váy"; size đứng trước (và chiều dài shop tư vấn) không thuộc món nào, mà bảng đơn nhiều món chỉ in giá trị của từng món.
+- Đã sửa:
+  - `lib/attributes.js` (`summaryDetail` → `itemLines`): mục không món nào ghi mà khách đã chốt đúng một giá trị → gắn vào mọi dòng. Không ghi vào danh sách lưu (`itemsRaw`) nên khách đổi sau đó không bị giá trị cũ đè.
+  - `lib/orderItems.js` (`readOrder`): gắn giá trị dùng chung vào cả hai bên trước khi so, AI ghi lại size ở từng món không còn bị coi là mâu thuẫn.
+- Không đoán: khách nói 2 size mà không rõ váy nào → đơn không ghi size.
+- Test: `tests/sharedSizeItems.test.mjs` (5 test). Toàn bộ: 771 test, 754 đạt, 17 lỗi có sẵn như trước.
