@@ -794,3 +794,10 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
   - `lib/orderItems.js` (`readOrder`): gắn giá trị dùng chung vào cả hai bên trước khi so, AI ghi lại size ở từng món không còn bị coi là mâu thuẫn.
 - Không đoán: khách nói 2 size mà không rõ váy nào → đơn không ghi size.
 - Test: `tests/sharedSizeItems.test.mjs` (5 test). Toàn bộ: 771 test, 754 đạt, 17 lỗi có sẵn như trước.
+
+## 59. Khách lấy màu kem mà bảng đơn ghi màu đen (11/12/2026)
+- Hiện tượng: khách chọn kem, hỏi phối áo màu gì; bot trả lời "phối cùng áo... màu trắng, đen... đều rất đẹp" → khi khách gửi SĐT, đơn ghi "Màu đen".
+- Nguyên nhân: câu phối đồ bị đọc thành shop khuyên lấy váy đen, tin có SĐT được coi là đồng ý và ghi đè màu khách đã chọn.
+- Đã sửa (`lib/attributes.js`, `PAIRING_RE`): câu shop tư vấn phối đồ không được tính là gợi ý màu.
+- Chủ shop chọn chỉ sửa ý này; KHÔNG đổi quy tắc "tin có SĐT = đồng ý gợi ý của shop". Câu khen màu đồ mặc kèm không có chữ phối/mặc với (vd "áo màu đen nhìn rất hợp") vẫn có thể ghi đè.
+- Test: `tests/pairingAdvice.test.mjs` (3 test). Toàn bộ: 774 test, 757 đạt, 17 lỗi có sẵn như trước.
