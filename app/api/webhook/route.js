@@ -16,6 +16,7 @@ import { sizeAdviceFor, sizeAdviceNote, fixSizeInMessages } from "@/lib/sizeByWe
 import { ruleRows, pickRewrites, applyRewritesToTexts, rewriteTurnNote, dotsToSpaces } from "@/lib/customerRewrite";
 import { orderByCustomerSequence } from "@/lib/replyOrder";
 import { classifyContactMessage, shouldReleaseHold, contactAiEnabled } from "@/lib/contactKind";
+import { numberTextsOf } from "@/lib/contactScrub";
 import { createHmac, timingSafeEqual } from "crypto";
 import { waitUntil } from "@vercel/functions";
 import { put } from "@vercel/blob";
@@ -1226,6 +1227,13 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const attrMode = attrs.length > 0;
   // (07/12/2026) khách gõ dính chữ bằng dấu chấm ("Chiều.cao.1m60.nang.51..em.lay.size.M") → đổi dấu chấm thành dấu cách cho các luật đọc được
   const attrCurrent = [String(customerMessage || ""), ...(pendingMsgs || []).map((m) => (typeof m === "string" ? m : m?.text || ""))].map(dotsToSpaces).filter((t) => t.trim());
+  // CHỮ ĐỂ ĐỌC SỐ (số lượng / giá): tin có SĐT/địa chỉ → bỏ phần địa chỉ (số nhà "7/2c" không phải 2 cái); còn chữ số lạ thì nhờ AI soát (lib/contactScrub.js, tắt bằng CONTACT_SCRUB_AI=off)
+  let attrCurrentNum = attrCurrent;
+  try {
+    attrCurrentNum = await numberTextsOf(attrCurrent, { keys: apiKeys, log: console.log });
+  } catch (e) {
+    console.error("Lỗi lọc số trong tin có SĐT/địa chỉ (dùng nguyên văn):", e.message);
+  }
   // Tin khách ở các lượt trước đã được AI dịch lại đúng chính tả (messages.text_norm) → luật đọc bản đó (xem lib/customerRewrite.js)
   const attrHistory = ruleRows(history.filter((m) => !(m.from === "customer" && attrCurrent.includes(dotsToSpaces(String(m.text || ""))))));
   // Các tin MỚI của khách lượt này: dặn AI viết lại đúng chính tả (trường khach_viet_lai) — id để lưu lại bản đã dịch
@@ -1271,10 +1279,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       ladderCtx = computePriceContext({
         product: currentProduct,
         outgoing: ladderOutgoing,
-        customerNow: attrCurrent,
+        customerNow: attrCurrentNum,
         customerRecent: attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")).reverse(),
         lastShopText: (ladderOutgoing[ladderOutgoing.length - 1] || {}).text || "",
-        minQty: Math.max(attrMode ? colorCount(attrNow) : 0, qtyFromReplies([...attrHistory, ...[...attrCurrent].reverse().map((t) => ({ from: "customer", text: dropLaterBuy(String(t || "")) }))]) || 0),
+        minQty: Math.max(attrMode ? colorCount(attrNow) : 0, qtyFromReplies([...attrHistory, ...[...attrCurrentNum].reverse().map((t) => ({ from: "customer", text: dropLaterBuy(String(t || "")) }))]) || 0),
       });
     } catch (e) {
       console.error("Lỗi tính bảng giá mặc cả:", e.message);
@@ -1285,8 +1293,8 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const dDays = parseDeliveryDays(settings?.botPrompt); // thời gian giao hàng chủ shop ghi trong "Thông tin shop" (vd 3-4 ngày)
   // Số lượng khách tự nói ("lấy 2 cái") — dùng khi sản phẩm không có bảng giá mặc cả, để tin báo đơn không mặc định 1 cái
   const qtyHintNow =
-    customerQtyHint([...attrCurrent].reverse().concat(attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")).reverse()).map((t) => dropLaterBuy(t)), currentProduct) ||
-    qtyFromReplies([...attrHistory, ...[...attrCurrent].reverse().map((t) => ({ from: "customer", text: dropLaterBuy(String(t || "")) }))]);
+    customerQtyHint([...attrCurrentNum].reverse().concat(attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")).reverse()).map((t) => dropLaterBuy(t)), currentProduct) ||
+    qtyFromReplies([...attrHistory, ...[...attrCurrentNum].reverse().map((t) => ({ from: "customer", text: dropLaterBuy(String(t || "")) }))]);
   let sumDetail = attrMode ? summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1) : null; // chi tiết ghép tin tóm tắt (size, chiều dài, từng màu x số lượng)
   // Các tin của KHÁCH (mới nhất trước) để đọc xem khách tự xưng "chị" hay "anh"
   const custTextNewest = () =>
@@ -1584,7 +1592,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
             ladderCtx = computePriceContext({
               product: currentProduct,
               outgoing: ladderOutgoing,
-              customerNow: attrCurrent,
+              customerNow: attrCurrentNum,
               customerRecent: attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")).reverse(),
               lastShopText: (ladderOutgoing[ladderOutgoing.length - 1] || {}).text || "",
               minQty: colorCount(attrNow),

@@ -808,3 +808,29 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Quy tắc mới của chủ shop: shop hỏi đổi theo số đo mà khách không trả lời (nói chuyện khác, gửi SĐT/địa chỉ, "thích mặc vừa ko thích dài"...) → theo bảng thuộc tính. Khách nói rõ không đổi / nêu giá trị khác thì theo khách; khách hỏi câu khác thì vẫn chờ. Test cũ trong `tests/bodyChange.test.mjs` (vẫn chờ khi khách gửi SĐT) đã đổi theo quy tắc này.
 - Hỏi cân nặng 2 lần: AI đã tự hỏi cân nặng, hệ thống lại nối thêm câu hỏi giống hệt sau khi khách đưa SĐT + địa chỉ. Sửa (`messagesAskAttr` + `app/api/webhook/route.js`): AI đã hỏi đúng mục đó rồi thì không nối thêm.
 - Test: `tests/colorLengthDupAsk.test.mjs` (9 test). Toàn bộ: 783 test, 766 đạt, 17 lỗi có sẵn như trước.
+
+## 61. Khách chốt 1 váy mà đơn báo SL:2, 360k vì số nhà "7/2c" (13/12/2026)
+- Hiện tượng (khách Hồng Vân): khách nhắn "1 váy màu kem size L", sau đó gửi địa chỉ "7/2c đường Hòa Bình khóm 9 phường Bạc Liêu tỉnh Cà Mau 0823958670" → tin lên đơn ghi "SL:2", "Tổng tiền: 360k (freeship)" (giá 2 váy). Chủ shop phải nhắn tay báo lại đơn 1 váy 195k.
+- Log: "Bảng giá mặc cả: {soLuong:2, thapNhatDaBao:360000...}" rồi "Đọc đơn [conflict] AI đọc ít hơn luật" — AI đọc đúng 1 váy nhưng luật đọc 2 nên theo luật.
+- Nguyên nhân: `detectQty` (`lib/priceLadder.js`) có nhánh `re5` đọc "2c" = 2 cái (cho kiểu khách gõ "đen 2c", "1c trắng 1c cam"). Số nhà "7/2c" bị khớp "2c" → 2 cái, và hàm lấy lần nhắc CUỐI nên đè lên "1 váy" khách nói trước đó.
+- Đã sửa (`lib/priceLadder.js`, `detectQty`):
+  - `re5` không nhận khi ngay trước số có dấu "/" hoặc "-" (7/2c, 12/3c, 45-3c).
+  - Không nhận khi ngay trước là chữ địa chỉ: số, hẻm, ngõ, ngách, nhà, lô, tổ, khu, tòa, đường, phố, phòng, căn hộ, kdc, khóm, ấp, thôn, xóm ("hẻm 2c", "số 5c").
+  - "đen 2c", "kem 2c", "1c trắng 1c cam" vẫn đọc đúng.
+- Test: `tests/addressNotQty.test.mjs` (4 test, gồm đúng câu thật). Toàn bộ: 728 test, 707 đạt, 21 lỗi có sẵn — giống hệt danh sách lỗi của bản gốc upload (khóa/model Gemini, aiRecognized...), không có lỗi mới.
+- Hạn chế: số nhà kiểu "5c" đứng sau chữ lạ không nằm trong danh sách trên (vd "Lê Lợi 5c") vẫn có thể bị đọc là 5 cái; nếu gặp thì thêm chữ đó vào danh sách.
+
+## 62. Cổng "số trong tin có SĐT / địa chỉ" + lớp AI soát (13/12/2026)
+- Chủ shop hỏi: có cách nào nhận diện số nhà để không lẫn với số lượng / chiều dài; rồi chọn hướng "luật chữ + AI soát xem tin còn thông tin khác không".
+- Vì sao làm: số nhà bị đọc nhầm đã lặp nhiều lần ("sn 294" → giá 294k; "190/11" → cao 1m90; "7/2c" → 2 cái, mục #61), mỗi lần vá riêng một chỗ.
+- Đã làm:
+  - `lib/houseNumber.js` (mới, không import gì): nhận số nhà ("7/2c", "190/11", "sn 85", "hẻm 2c", "92" dính trước "đường"). Dùng chung cho 2 nơi dưới.
+  - `lib/contactScrub.js` (mới):
+    - LỚP 1 (luật chữ, không tốn AI) `numberTextOf(text)`: tin có SĐT/địa chỉ → bỏ SĐT + địa chỉ + số nhà rồi mới đọc số. Tin thường → nguyên văn (không đổi hành vi cũ). Đã gắn vào `detectQty` (`lib/priceLadder.js`) nên MỌI nơi đọc số lượng được bảo vệ (báo giá, tin lên đơn, đọc đơn, nhắc khách...), kể cả tin cũ trong lịch sử chat.
+    - LỚP 2 (AI soát) `numberTextsOf` / `otherInfoOf`: chỉ gọi với tin có SĐT/địa chỉ mà sau lớp 1 VẪN CÒN chữ số (vd "Lê Lợi 5c Q1 HCM 0909..."). AI phải TRÍCH NGUYÊN VĂN phần thông tin đơn hàng (số lượng, màu, size, dài, cao/nặng, giá); hệ thống kiểm từng đoạn có thật trong tin (bịa → bỏ; toàn bịa → không tin AI). Số lượng/giá chỉ đọc từ các đoạn đó. Tối đa 3 lần gọi AI mỗi lượt, flash-lite, ngân sách 3,5 giây. AI lỗi/hết giờ/hết quota/không có key → tự quay về lớp 1.
+    - Tắt lớp AI: biến môi trường `CONTACT_SCRUB_AI=off` (lớp luật chữ vẫn chạy). Log: "---- AI soát tin có SĐT/địa chỉ: ...".
+  - `app/api/webhook/route.js`: `attrCurrentNum` (tin khách lượt này đã lọc) dùng ở 4 chỗ đọc số lượng/giá: `computePriceContext` (2 lần), `minQty`, `qtyHintNow`.
+  - `lib/attributes.js`: `contactResidual(text, { dropHouseNo })`. Lỗi phát hiện khi kiểm tra lớp thuộc tính: "92 đường Hòa Bình phường 3 Cà Mau 0912..." bị ghi dài 92cm, "sn 85 thôn 3 xã Tân Lập 0912..." bị ghi dài 85cm (số nhà còn sót sau khi cắt địa chỉ rồi bị đọc "chữ trơn"). Mục shop KHÔNG vừa hỏi giờ đọc bản đã bỏ số nhà; mục shop vừa hỏi (khách trả lời trơn "85, số 5 ngõ 3...") giữ cách cũ.
+- Test: `tests/contactScrub.test.mjs` (13 test, gồm toàn tuyến cuộc chat khách Hồng Vân với AI giả), `tests/addressNotLength.test.mjs` (4 test; trên bản gốc 2 test hỏng đúng lỗi cũ). Toàn bộ: 745 test, 724 đạt, 21 lỗi có sẵn — cùng danh sách tên với bản gốc upload (so theo tên), không có lỗi mới.
+- Chưa kiểm với Gemini thật (môi trường thử không có khóa): prompt AI và cách AI trả JSON cần chạy thử trên Vercel; nếu log cho thấy AI trả lạ thì hệ thống tự dùng luật chữ.
+- Hạn chế: số nhà trơ trọi không kèm chữ địa chỉ và không có AI (hết quota) vẫn có thể lọt, vd "Lê Lợi 5c Q1" chỉ lớp AI mới bắt được. Chiều cao (`heightsIn`) chưa nối vào cổng này vì sẽ tạo vòng import; đã có vá riêng từ mục #57.
