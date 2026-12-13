@@ -143,11 +143,10 @@ test("Khách tự nói giá trị → theo khách (lấy size L thôi / size M d
   assert.deepEqual(st(attributeStatus(attrs, chatAsked, ["size M dài 85 nhé"], "")), { Màu: "chosen:Kem", Size: "chosen:M", "Chiều dài": "chosen:85cm" });
 });
 
-test("Khách chưa trả lời mà gửi tên + SĐT + địa chỉ → vẫn chờ (chưa chốt đổi), AI được dặn hỏi lại ngắn", () => {
+test("Khách không trả lời câu hỏi đổi mà gửi tên + SĐT + địa chỉ → theo bảng thuộc tính (quy tắc chủ shop 13/12/2026)", () => {
   const s = attributeStatus(attrs, chatAsked, ["Nguyễn Thị Hoa 0965263789 thị trấn Nông Cống, Thanh Hóa"], "");
-  assert.deepEqual(st(s), { Màu: "chosen:Kem", Size: "confirm:M", "Chiều dài": "confirm:75cm" });
-  assert.equal(confirmItems(s).some((x) => x.fresh), false); // không phải câu hỏi mới → hệ thống không gửi lại nguyên câu cũ
-  assert.match(attributeTurnNote(product, s, {}), /CHƯA trả lời rõ/);
+  assert.deepEqual(st(s), { Màu: "chosen:Kem", Size: "chosen:M", "Chiều dài": "chosen:75cm" });
+  assert.equal(confirmItems(s).length, 0); // không còn chờ → không hỏi lại
 });
 
 test("Khách đã từ chối đổi rồi, sau đó nói lại đúng số đo đó → không báo / không hỏi lại", () => {

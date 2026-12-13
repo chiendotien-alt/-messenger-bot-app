@@ -66,7 +66,7 @@ function mentionsOrderCheck(t) {
   return ORDER_CHECK_RE.test(x);
 }
 import { aiOverridesConfirm } from "@/lib/aiOverConfirm";
-import { softenPushyChoice, attributesComplete, applyItemsToStatus, productAttributes, attributeStatus, attributeTurnNote, composeVariant, progressedBy, topicsToUnblock, measuredItems, matchValues, reconcileWithReply, nextAttrToAsk, buildAttrAsk, colorCount, summaryDetail, confirmItems, buildConfirmAsk, sanitizeVariant } from "@/lib/attributes";
+import { softenPushyChoice, messagesAskAttr, attributesComplete, applyItemsToStatus, productAttributes, attributeStatus, attributeTurnNote, composeVariant, progressedBy, topicsToUnblock, measuredItems, matchValues, reconcileWithReply, nextAttrToAsk, buildAttrAsk, colorCount, summaryDetail, confirmItems, buildConfirmAsk, sanitizeVariant } from "@/lib/attributes";
 import { pickAddressFromTexts } from "@/lib/pickAddress";
 import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm } from "@/lib/adviceConfirm";
@@ -2277,7 +2277,9 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     if (nextAttr) {
       const recentBotA = history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "");
       const askA = buildAttrAsk(nextAttr, attrNow, { pronounText: custTextNewest() + "\n" + recentBotA.slice().reverse().join("\n"), avoid: recentBotA, neutral: notesForbidPronouns(currentProduct?.notes) });
-      if (askA) {
+      if (askA && messagesAskAttr(attrNow, messages, nextAttr)) {
+        console.log("AI đã tự hỏi", nextAttr.attr.name, "trong tin này → không nối thêm câu hỏi giống hệt");
+      } else if (askA) {
         const lastM = String(messages[messages.length - 1] || "").replace(/\s+$/, "");
         messages = [...messages.slice(0, -1), `${lastM} ${askA}`.trim()];
         attrAskAfterContactAdded = true;

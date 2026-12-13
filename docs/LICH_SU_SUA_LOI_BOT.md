@@ -801,3 +801,10 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Đã sửa (`lib/attributes.js`, `PAIRING_RE`): câu shop tư vấn phối đồ không được tính là gợi ý màu.
 - Chủ shop chọn chỉ sửa ý này; KHÔNG đổi quy tắc "tin có SĐT = đồng ý gợi ý của shop". Câu khen màu đồ mặc kèm không có chữ phối/mặc với (vd "áo màu đen nhìn rất hợp") vẫn có thể ghi đè.
 - Test: `tests/pairingAdvice.test.mjs` (3 test). Toàn bộ: 774 test, 757 đạt, 17 lỗi có sẵn như trước.
+
+## 60. Váy trắng ghi thành kem, "75cm chưa có", hỏi cân nặng 2 lần (13/12/2026)
+- Màu: khách nhắn "Lấy 1 váy trắng nhé 180k miễn ship đúng ko" → đuôi "đúng ko" bị coi là câu hỏi nên màu trắng không được ghi, chữ "Ok" sau đó nhận luôn màu kem shop từng gợi ý. Sửa (`lib/attributes.js`): tin có chữ lấy/chốt/đặt/mua và chỉ kết thúc bằng "đúng ko / phải ko" thì tính là khách đã chọn. Câu hỏi thật ("có váy trắng không?", "màu trắng ok ko") vẫn là câu hỏi.
+- "Dạ 75cm thì bên shop chưa có ạ, gần nhất là 85cm": là câu mẫu trong code dành cho số khách nói không có bán (70cm → 75cm), bị dùng nhầm cho trường hợp khách đã chọn 75cm nhưng theo số đo hợp 85cm. Sửa (`buildConfirmAsk`): trường hợp này hỏi "Chị có muốn đổi từ 75cm sang 85cm không ạ?".
+- Quy tắc mới của chủ shop: shop hỏi đổi theo số đo mà khách không trả lời (nói chuyện khác, gửi SĐT/địa chỉ, "thích mặc vừa ko thích dài"...) → theo bảng thuộc tính. Khách nói rõ không đổi / nêu giá trị khác thì theo khách; khách hỏi câu khác thì vẫn chờ. Test cũ trong `tests/bodyChange.test.mjs` (vẫn chờ khi khách gửi SĐT) đã đổi theo quy tắc này.
+- Hỏi cân nặng 2 lần: AI đã tự hỏi cân nặng, hệ thống lại nối thêm câu hỏi giống hệt sau khi khách đưa SĐT + địa chỉ. Sửa (`messagesAskAttr` + `app/api/webhook/route.js`): AI đã hỏi đúng mục đó rồi thì không nối thêm.
+- Test: `tests/colorLengthDupAsk.test.mjs` (9 test). Toàn bộ: 783 test, 766 đạt, 17 lỗi có sẵn như trước.
