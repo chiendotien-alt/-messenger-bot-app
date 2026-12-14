@@ -59,3 +59,13 @@ test("Facebook treo thì dừng đúng hạn, không kéo dài", async () => {
   assert.equal(r.errors.length, 3);
   assert.ok(Date.now() - t < 1500);
 });
+
+test("Facebook từ chối 2 lần rồi mới nhận → tự đẩy lại, ảnh vẫn tới khách", async () => {
+  const f = fakeFetch();
+  let fails = 2;
+  const flaky = (url, opts) =>
+    url.includes("/message_attachments") && fails-- > 0 ? Promise.resolve(json({ error: { code: 100, error_subcode: 2018047 } }, 400)) : f.fn(url, opts);
+  const r = await sendImages({ ...base, urls: ["a"], cache: memCache(), fetchFn: flaky });
+  assert.deepEqual(r.sent, ["a"]);
+  assert.equal(r.errors.length, 0);
+});
