@@ -38,7 +38,7 @@ test("1 ảnh hỏng: báo rõ lý do, ảnh khác vẫn gửi", async () => {
   const f = fakeFetch({ broken: ["a"] });
   const r = await sendImages({ ...base, urls: ["a", "b"], cache: memCache(), fetchFn: f.fn });
   assert.deepEqual(r.sent, ["b"]);
-  assert.match(r.errors[0], /HTTP 403/);
+  assert.match(r.errors[0], /TẢI ẢNH TỪ KHO.*HTTP 403/);
 });
 
 test("mã cũ bị Facebook từ chối → tải lên lại", async () => {

@@ -613,9 +613,8 @@ async function processWebhookBody(body, startedAt) {
         const sendImages = async () => {
           if (!images.length) return;
           if (await superseded()) return; // khách đã nhắn thêm → không gửi ảnh cũ
-          // Ảnh không được ăn hết thời gian của câu chữ: bình thường dừng ở giây 35 (tính từ lúc nhận tin),
-          // nếu đã trễ thì cho thêm 8s, tối đa tới giây 45.
-          const deadline = Math.min(Math.max(startedAt + 35000, Date.now() + 8000), startedAt + 45000);
+          // Ảnh dừng ở giây 70 (tính từ lúc nhận tin), chừa 50s (maxDuration 120) cho các dòng chữ.
+          const deadline = startedAt + 70000;
           const { sent, errors } = await deliverImages({
             recipientId: senderId, urls: images, token: pageToken, cache: attachmentCache(pageId), deadline,
           });
