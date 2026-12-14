@@ -6,7 +6,7 @@
 import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks, dropUnneededHeightAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
-import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems, isSizeChartLabel, asksSizeChart, asksColorChart } from "@/lib/imageAsk";
+import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -1888,40 +1888,6 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     }
   };
   const catalogSentRecently = () => history.slice(-8).some((m) => m.from !== "customer" && String(m.text || "").includes("ảnh tổng hợp mẫu mã"));
-  // Lỗi 14/12/2026: khách xin bảng màu mà AI chọn mã ảnh "bảng size" (lib/imageAsk.js)
-  const sizeAsked = asksSizeChart(allCurrent, history.filter((m) => m.from !== "customer").slice(-2).map((m) => m.text || "").join(" "));
-  const chartProduct =
-    (req?.product_id && products.find((x) => String(x.id) === String(req.product_id))) ||
-    currentProduct ||
-    (products.length === 1 ? products[0] : null);
-  const imagesOf = (p) => {
-    const labels = p?.imageLabels || {};
-    return [
-      ...(p?.sampleImages || []).map((url, i) => ({ code: `S${i + 1}`, url, label: labels[url] || "" })),
-      ...(p?.realImages || []).map((url, i) => ({ code: `R${i + 1}`, url, label: labels[url] || "" })),
-    ];
-  };
-  const namesColor = pickImagesByColorName(imagesOf(chartProduct), allCurrent).length > 0;
-  const hasChart = !blockImages && !modelPhotoAsk && catalogImageList(chartProduct).length > 0;
-  const chartAsk = hasChart && asksColorChart({ text: allCurrent, catalogQuestion: isCatalogQuestion(allCurrent), sendCatalog: parsed?.send_catalog === true, namesColor });
-  // Ảnh AI chọn bị bỏ hết → thay bằng ảnh tổng hợp (kể cả đã gửi trước đó), để câu "em gửi bảng màu" không hứa suông
-  let swapToChart = false;
-  if (req?.product_id && Array.isArray(req.image_ids) && req.image_ids.length) {
-    const pool = imagesOf(products.find((x) => String(x.id) === String(req.product_id)));
-    const isChartId = (id) => pool.some((x) => isSizeChartLabel(x.label) && (x.code.toLowerCase() === String(id).trim().toLowerCase() || norm(x.label) === norm(String(id))));
-    const kept = sizeAsked ? req.image_ids : req.image_ids.filter((id) => !isChartId(id));
-    if (kept.length < req.image_ids.length) console.log("Khách không hỏi size → bỏ ảnh bảng size AI chọn:", allCurrent.slice(0, 80));
-    swapToChart = (chartAsk && kept.every(isChartId)) || (hasChart && !namesColor && !kept.length);
-    req = { ...req, image_ids: kept };
-  }
-  // Xin bảng màu chung → ảnh tổng hợp thay cho ảnh AI tự chọn (khách hỏi cả size thì vẫn giữ ảnh bảng size AI chọn)
-  if (req && (swapToChart || (chartAsk && !catalogSentRecently()))) {
-    const pool = imagesOf(chartProduct);
-    const charts = sizeAsked
-      ? (req.image_ids || []).filter((id) => pool.some((x) => isSizeChartLabel(x.label) && x.code.toLowerCase() === String(id).trim().toLowerCase()))
-      : [];
-    req = charts.length ? { ...req, image_ids: charts } : null;
-  }
   if (req?.product_id) {
     const p = products.find((x) => String(x.id) === String(req.product_id));
     if (p) {
@@ -1931,7 +1897,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       const all = [
         ...sample.map((url, i) => ({ code: `S${i + 1}`, url, label: labels[url] || "" })),
         ...real.map((url, i) => ({ code: `R${i + 1}`, url, label: labels[url] || "" })),
-      ].filter((x) => sizeAsked || !isSizeChartLabel(x.label)); // khách không hỏi size → không bao giờ gửi ảnh bảng size
+      ];
 
       let picked = [];
       // 1) Khách hỏi mẫu/màu cụ thể → chọn theo mã hoặc tên ảnh
@@ -1996,10 +1962,13 @@ async function generateReply(senderId, customerMessage, customerImages, settings
 
   // Khách hỏi chung "có mấy màu / mẫu nào..." → gửi ẢNH TỔNG HỢP tất cả mẫu mã mà chủ shop đã chọn trong cài đặt sản phẩm.
   // AI tự quyết (send_catalog) + có luật dự phòng theo từ khóa, vì AI hay chỉ trả lời chữ mà quên gửi ảnh.
-  if (!images.length || (chartAsk && imageItems.every((x) => isSizeChartLabel(x.title)))) {
-    const cp = chartProduct;
+  if (!images.length) {
+    const cp =
+      (req?.product_id && products.find((x) => String(x.id) === String(req.product_id))) ||
+      currentProduct ||
+      (products.length === 1 ? products[0] : null);
     const cat = catalogImageList(cp);
-    const wantCatalog = !blockImages && !modelPhotoAsk && (parsed?.send_catalog === true || isCatalogQuestion(customerMessage) || isCatalogQuestion(allCurrent) || swapToChart || (asksAllColors(allCurrent) && photoWord));
+    const wantCatalog = !blockImages && !modelPhotoAsk && (parsed?.send_catalog === true || isCatalogQuestion(customerMessage) || isCatalogQuestion(allCurrent) || (asksAllColors(allCurrent) && photoWord));
     const sentRecently = catalogSentRecently();
     // Khách đang hỏi riêng 1 màu rồi nhắn "xem màu" (không đòi xem tất cả) → gửi ảnh đúng màu trong kho ảnh thay vì ảnh tổng hợp
     let memPick = [];
@@ -2012,13 +1981,13 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       memPick = (await rememberedColorPick(pool)).slice(0, MAX_IMAGES);
     }
     if (memPick.length) {
-      imageItems = [...imageItems, ...memPick.map((x) => ({ url: x.url, title: x.label || cp.name }))];
-      images = [...images, ...memPick.map((x) => x.url)];
+      images = memPick.map((x) => x.url);
+      imageItems = memPick.map((x) => ({ url: x.url, title: x.label || cp.name }));
       imageNote = `📷 [Bot đã gửi ${images.length} ảnh của "${cp.name}": ${memPick.map((x) => x.label).filter(Boolean).join(", ")}]`;
       console.log("Khách xin xem màu, nhớ màu đang hỏi → gửi ảnh đúng màu:", memPick.map((x) => `${x.code}(${x.label})`).join(", "));
-    } else if (cat.length && wantCatalog && (!sentRecently || swapToChart)) {
-      imageItems = [...imageItems, ...cat.map((url) => ({ url, title: cp.name }))];
-      images = [...images, ...cat];
+    } else if (cat.length && wantCatalog && !sentRecently) {
+      images = cat;
+      imageItems = cat.map((url) => ({ url, title: cp.name }));
       imageNote = `📷 [Bot đã gửi ảnh tổng hợp mẫu mã của "${cp.name}"]`;
       console.log("Gửi ảnh tổng hợp mẫu mã cho khách:", customerMessage);
     }
