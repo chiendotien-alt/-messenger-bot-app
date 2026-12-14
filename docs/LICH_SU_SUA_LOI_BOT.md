@@ -834,3 +834,9 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Test: `tests/contactScrub.test.mjs` (13 test, gồm toàn tuyến cuộc chat khách Hồng Vân với AI giả), `tests/addressNotLength.test.mjs` (4 test; trên bản gốc 2 test hỏng đúng lỗi cũ). Toàn bộ: 745 test, 724 đạt, 21 lỗi có sẵn — cùng danh sách tên với bản gốc upload (so theo tên), không có lỗi mới.
 - Chưa kiểm với Gemini thật (môi trường thử không có khóa): prompt AI và cách AI trả JSON cần chạy thử trên Vercel; nếu log cho thấy AI trả lạ thì hệ thống tự dùng luật chữ.
 - Hạn chế: số nhà trơ trọi không kèm chữ địa chỉ và không có AI (hết quota) vẫn có thể lọt, vd "Lê Lợi 5c Q1" chỉ lớp AI mới bắt được. Chiều cao (`heightsIn`) chưa nối vào cổng này vì sẽ tạo vòng import; đã có vá riêng từ mục #57.
+
+## 63. Khách xin bảng màu mà bot gửi ảnh bảng size (14/12/2026)
+- Chat: khách nhắn "Gui mau qua em". AI trả lời "em gửi chị xem bảng màu" nhưng chọn mã `S9` = ảnh tên "bảng size".
+- Nguyên nhân: AI chỉ đọc tên ảnh nên chọn nhầm; code gửi theo mã AI chọn, bỏ qua ảnh tổng hợp màu.
+- Sửa (lib/imageAsk.js, app/api/webhook/route.js): (1) ảnh bảng size chỉ gửi khi khách hỏi size / chiều dài / số đo (không áp dụng cho ảnh của câu mở đầu đã tick); (2) khách xin xem chung các màu → gửi ảnh tổng hợp dù AI chọn ảnh khác.
+- Test: tests/sizeChartImage.test.mjs
