@@ -19,6 +19,8 @@ import { classifyContactMessage, shouldReleaseHold, contactAiEnabled } from "@/l
 import { numberTextsOf } from "@/lib/contactScrub";
 import { createHmac, timingSafeEqual } from "crypto";
 import { waitUntil } from "@vercel/functions";
+import { sendImages as deliverImages } from "@/lib/fbImage";
+import { attachmentCache } from "@/lib/fbAttachmentCache";
 import { put } from "@vercel/blob";
 import { getProducts, filterProductsForPage, formatProductsForPrompt, norm, normKey, matchProduct, openingImageList, catalogImageList, isCatalogQuestion, isBodySizedProduct, isApparelProduct, isModelPhotoQuestion, mentionsSpecificColor, lengthPhotoAsk } from "@/lib/products";
 import { getSentImageUrls,
@@ -104,7 +106,7 @@ import { detectSituation, shouldClassify, classifySituation, situationNote } fro
 const VERIFY_TOKEN = process.env.FB_VERIFY_TOKEN;
 // GOOGLE_API_KEY (biến môi trường) + các key thêm bằng nút 🔑 trên trang quản trị — xem lib/apiKeys.js
 // Vercel cho hàm chạy tối đa 60s (mặc định có thể chỉ 10-15s → dễ bị cắt giữa chừng khi AI chậm)
-export const maxDuration = 60;
+export const maxDuration = 120; // đủ chỗ cho: chờ gom tin + ảnh + tất cả dòng mở đầu (lỗi 14/12/2026: bị cắt ở giây 60, mất dòng thứ 3)
 
 // Trả lời Facebook (200) NGAY khi nhận tin, việc chờ gom tin + soạn + gửi chạy NỀN (waitUntil) cho tới khi xong.
 // Lý do: nếu giữ kết nối mở suốt lúc chờ 6 giây + soạn tin, Facebook chỉ chuyển tin kế tiếp của khách sau khi lượt trước xong
@@ -611,12 +613,21 @@ async function processWebhookBody(body, startedAt) {
         const sendImages = async () => {
           if (!images.length) return;
           if (await superseded()) return; // khách đã nhắn thêm → không gửi ảnh cũ
-          // Gửi từng ảnh một (mỗi ảnh 1 tin), theo đúng thứ tự
-          for (let i = 0; i < images.length; i++) {
-            if (i > 0) await sleep(600);
-            await sendImage(senderId, images[i], pageToken);
+          // Ảnh không được ăn hết thời gian của câu chữ: bình thường dừng ở giây 35 (tính từ lúc nhận tin),
+          // nếu đã trễ thì cho thêm 8s, tối đa tới giây 45.
+          const deadline = Math.min(Math.max(startedAt + 35000, Date.now() + 8000), startedAt + 45000);
+          const { sent, errors } = await deliverImages({
+            recipientId: senderId, urls: images, token: pageToken, cache: attachmentCache(pageId), deadline,
+          });
+          if (errors.length) {
+            console.error("Gửi ảnh lỗi:", errors.join(" | "));
+            await reportError("fb_send_image", "Không gửi được ảnh cho khách", { "Khách": senderId, "Page": pageId, "Lỗi": errors.join("\n") }, { gapMs: 30 * 60 * 1000 });
           }
-          await addMessage(senderId, "bot", imageNote, images, pageId).catch(() => {});
+          // Chỉ lưu những ảnh khách THỰC SỰ nhận được
+          if (sent.length) {
+            const note = sent.length === images.length ? imageNote : String(imageNote || "").replace(`${images.length} ảnh`, `${sent.length} ảnh`);
+            await addMessage(senderId, "bot", note, sent, pageId).catch(() => {});
+          }
         };
 
         if (openedProductId) {
@@ -2526,14 +2537,6 @@ async function sendMessage(recipientId, text, token) {
   return await fbPost({
     recipient: { id: recipientId },
     message: { text: fixGluedSize(text) },
-    messaging_type: "RESPONSE",
-  }, token);
-}
-
-async function sendImage(recipientId, imageUrl, token) {
-  await fbPost({
-    recipient: { id: recipientId },
-    message: { attachment: { type: "image", payload: { url: imageUrl, is_reusable: true } } },
     messaging_type: "RESPONSE",
   }, token);
 }
