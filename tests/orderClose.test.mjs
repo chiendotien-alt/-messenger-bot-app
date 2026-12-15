@@ -70,7 +70,7 @@ test("Câu do AI tự viết hoặc tin khác KHÔNG bị nhận nhầm là câu
 test("Webhook: tắt bot chỉ khi câu chốt ĐÃ gửi thành công, và tôn trọng công tắc offAfterOrder", () => {
   const src = fs.readFileSync(new URL("../app/api/webhook/route.js", import.meta.url), "utf8");
   const mark = src.indexOf("else if (orderBlockSent && isOrderClosingMessage(messages[i])) closingSent = true;");
-  const sendAt = src.indexOf("const delivered = await sendMessage(senderId, messages[i], pageToken);");
+  const sendAt = src.indexOf("const delivered = await sendMessage(senderId, parts[0] || messages[i], pageToken);");
   assert.ok(mark > sendAt && sendAt > 0, "phải đánh dấu SAU khi sendMessage thành công");
   assert.match(src, /if \(!closingSent \|\| settings\?\.offAfterOrder === false\) return;/); // hàm turnOffIfClosed (05/12/2026)
   assert.match(src, /setConversationBotOff\(senderId, true\)/);

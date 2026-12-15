@@ -834,3 +834,8 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Test: `tests/contactScrub.test.mjs` (13 test, gồm toàn tuyến cuộc chat khách Hồng Vân với AI giả), `tests/addressNotLength.test.mjs` (4 test; trên bản gốc 2 test hỏng đúng lỗi cũ). Toàn bộ: 745 test, 724 đạt, 21 lỗi có sẵn — cùng danh sách tên với bản gốc upload (so theo tên), không có lỗi mới.
 - Chưa kiểm với Gemini thật (môi trường thử không có khóa): prompt AI và cách AI trả JSON cần chạy thử trên Vercel; nếu log cho thấy AI trả lạ thì hệ thống tự dùng luật chữ.
 - Hạn chế: số nhà trơ trọi không kèm chữ địa chỉ và không có AI (hết quota) vẫn có thể lọt, vd "Lê Lợi 5c Q1" chỉ lớp AI mới bắt được. Chiều cao (`heightsIn`) chưa nối vào cổng này vì sẽ tạo vòng import; đã có vá riêng từ mục #57.
+
+## 64. Bot chèn thêm câu "Vậy em lên đơn..." và hai ý dính 1 tin cách dòng (15/12/2026)
+
+- AI viết "em lên đơn ... giao trong 3-4 ngày" dạng khẳng định khi khách chưa đồng ý chiều dài → hệ thống chèn thêm câu xin chốt. Nay đổi chính câu AI thành câu hỏi (`lib/adviceConfirm.js`, `askWithinMessages`).
+- Tin có dòng trống (do gộp khi khách nhắn liền nhiều tin) nay gửi thành nhiều tin Messenger (`lib/bubbles.js`). Lịch sử chat vẫn lưu 1 tin như cũ; câu mở đầu quảng cáo và bảng đơn không tách.

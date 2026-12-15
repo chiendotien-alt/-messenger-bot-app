@@ -59,6 +59,7 @@ import { getSentImageUrls,
 } from "@/lib/conversations";
 import { ownerPriceNote } from "@/lib/dealPrice";
 import { typingDelayMs } from "@/lib/typingDelay";
+import { splitBubbles } from "@/lib/bubbles";
 import { hasLadder, computePriceContext, priceTurnNote, finalizePriceReply, buildSummaryText, buildOrderMessages, summarySentBefore, productNeedsVariant, isOrderClosingMessage, looksLikeOrderBlock } from "@/lib/priceLadder";
 
 // Chỉ coi là "kiểm tra đơn / xem lại đơn" khi nói về ĐƠN hoặc THÔNG TIN đặt hàng. "Kiểm tra hàng thoải mái", "ưng thì trả" (chính sách đổi trả) KHÔNG tính.
@@ -72,7 +73,7 @@ import { aiOverridesConfirm } from "@/lib/aiOverConfirm";
 import { softenPushyChoice, messagesAskAttr, attributesComplete, applyItemsToStatus, productAttributes, attributeStatus, attributeTurnNote, composeVariant, progressedBy, topicsToUnblock, measuredItems, matchValues, reconcileWithReply, nextAttrToAsk, buildAttrAsk, colorCount, summaryDetail, confirmItems, buildConfirmAsk, sanitizeVariant } from "@/lib/attributes";
 import { pickAddressFromTexts } from "@/lib/pickAddress";
 import { aiSaysNotAddress } from "@/lib/addressNet";
-import { buildAdviceConfirm } from "@/lib/adviceConfirm";
+import { buildAdviceConfirm, askWithinMessages } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
 import { buildBodyChangeText, bodyReportRedundant, parseChangePairs, fixKeepWording } from "@/lib/bodyChange";
@@ -591,7 +592,9 @@ async function processWebhookBody(body, startedAt) {
                 messages[i] = trimmed;
               }
             }
-            const delivered = await sendMessage(senderId, messages[i], pageToken);
+            // Tin có dòng trống → gửi thành nhiều tin Messenger (câu mở đầu quảng cáo giữ nguyên). Vẫn LƯU 1 tin như cũ.
+            const parts = reply.openingProductId ? [messages[i]] : splitBubbles(messages[i]);
+            const delivered = await sendMessage(senderId, parts[0] || messages[i], pageToken);
             if (!delivered) {
               // Facebook từ chối (quá 24 giờ, token hết hạn...) → KHÔNG lưu như đã gửi, để bot/shop không tưởng khách đã nhận
               if (i === 0) throw new Error("Facebook từ chối tin đầu tiên");
@@ -600,6 +603,14 @@ async function processWebhookBody(body, startedAt) {
             await addMessage(senderId, "bot", messages[i], [], pageId).catch((e) =>
               console.error("Không lưu được tin của bot:", e.message)
             );
+            for (const part of parts.slice(1)) {
+              await fbAction(senderId, "typing_on", pageToken);
+              await sleep(Math.min(typingDelayMs(1, part), Math.max(0, startedAt + 52000 - Date.now())));
+              if (!(await sendMessage(senderId, part, pageToken))) {
+                console.warn("Facebook không nhận phần sau của tin:", part);
+                break;
+              }
+            }
             sentCount++;
             if (looksLikeOrderBlock(messages[i])) orderBlockSent = true;
             // Chỉ tính là chốt xong khi BẢNG ĐƠN đã gửi rồi, câu giao hàng 3-4 ngày gửi sau đó
@@ -737,6 +748,11 @@ async function handleEcho(event, pageId, pageToken) {
 
   // Phòng khi FB_APP_ID chưa khai báo: nếu bot/admin vừa gửi đúng câu này thì không lưu lại lần nữa
   if (text && (await isRecentOutgoingDuplicate(customerId, text).catch(() => false))) return;
+  // Bot gửi 1 tin thành nhiều phần (lib/bubbles.js) → tiếng vọng từng phần cũng là tin của bot, không phải chủ shop nhắn
+  if (text && !ownAppId) {
+    const recent = await getRecentOutgoingTexts(customerId, 60, 5).catch(() => []);
+    if (recent.some((t) => splitBubbles(t).some((p) => fixGluedSize(p) === text))) return;
+  }
 
   await addMessage(customerId, "admin", text, images, pageId);
 }
@@ -2341,8 +2357,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       recentBotTexts: history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || ""),
     });
     if (conf) {
-      console.log("Khách đã đủ SĐT/địa chỉ, AI vừa tư vấn nốt mà không còn câu hỏi → thêm câu xin chốt:", conf);
-      messages = [...messages, conf];
+      const asked = askWithinMessages(messages);
+      if (asked) console.log("AI đã viết sẵn câu lên đơn → đổi thành câu hỏi, không chèn thêm câu:", asked.join(" | "));
+      else console.log("Khách đã đủ SĐT/địa chỉ, AI vừa tư vấn nốt mà không còn câu hỏi → thêm câu xin chốt:", conf);
+      messages = asked || [...messages, conf];
       adviceConfirmAdded = true;
     }
   }
