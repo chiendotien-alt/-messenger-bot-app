@@ -93,6 +93,8 @@ import { missingContactAsk } from "@/lib/contactAsk";
 import { analyzeDefer, dropAsksForDeferred } from "@/lib/laterStop";
 import { analyzeHesitation, hesitateNote, dropPushyClose } from "@/lib/hesitate";
 import { readOrder, savedItemsStillValid } from "@/lib/orderItems";
+import { auditOrder } from "@/lib/orderAudit";
+import { notifyOwner } from "@/lib/alert";
 import { logReading, alertConflict, saveItems, getSavedItems } from "@/lib/orderReading";
 import { notifyBotOffMessage, markHandled, runUnansweredWatch } from "@/lib/unanswered";
 import { isComplexTurn, modelsForTurn } from "@/lib/modelPick";
@@ -1678,6 +1680,18 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     );
   }
 
+  // AI SOÁT ĐƠN (lib/orderAudit.js): khách đã có SĐT + địa chỉ mà luật còn báo thiếu → nhờ AI tìm bằng chứng, code kiểm chứng rồi mới chốt
+  const hasContact = haveContactNow || !!(String(verified?.phone || "").trim() && String(verified?.address || "").trim());
+  if (attrMode && attrNow && hasContact && !deferNow.defer && !hesitateNow.hesitating) {
+    try {
+      const chat = [...attrHistory, ...[...attrCurrentRule].reverse().map((t) => ({ from: "customer", text: String(t || "") }))];
+      const audited = await auditOrder({ attrs, status: attrNow, messages: chat, keys: apiKeys, hardDeadline, log: console.log });
+      if (audited.length) sumDetail = summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1);
+    } catch (e) {
+      console.error("Lỗi AI soát đơn (bỏ qua):", e.message);
+    }
+  }
+
   // Sản phẩm có bảng thuộc tính: màu/size/chiều dài khách đã chọn do HỆ THỐNG ghép (đúng hơn chữ AI tự ghi) → lưu cho đơn hàng
   if (attrMode) {
     const composed = composeVariant(attrNow);
@@ -2233,6 +2247,11 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     // Còn thiếu màu / size / chiều dài (chưa chốt) thì KHÔNG tự ghép tin báo đơn khi khách vừa gửi SĐT/địa chỉ — để AI tư vấn/hỏi nốt phần thiếu trước
     const attrsOk = !attrMode || attributesComplete(attrNow);
     if (!attrsOk && !hasBlock && haveContact && gaveContactNow && !saysCheck && !custAskCheck) console.log("Còn thiếu thuộc tính chưa chốt → không tự ghép tin báo đơn:", attrNow.list.filter((x) => x.state !== "chosen").map((x) => `${x.attr.name}:${x.state}`).join(", "));
+    // Khách vừa gửi SĐT/địa chỉ, đơn còn thiếu mà bot cũng không hỏi gì → đơn đang kẹt, báo chủ shop
+    if (!attrsOk && !hasBlock && haveContact && gaveContactNow && !(messages || []).some((m) => String(m).includes("?"))) {
+      const missing = attrNow.list.filter((x) => x.state !== "chosen").map((x) => x.attr.name).join(", ");
+      await notifyOwner(`stuck:${senderId}`, `⚠️ Đơn của ${(await getCustomerName(senderId).catch(() => "")) || "khách"} đang kẹt: còn thiếu ${missing}. Bạn vào chat xử lý giúp.`, { gapMs: 6 * 60 * 60 * 1000 }).catch((e) => console.error("Lỗi báo đơn kẹt:", e.message));
+    }
     if (haveContact && !hasBlock && !images.length && (saysCheck || custAskCheck || (gaveContactNow && attrsOk))) {
       const tone = ladderTone(messages);
       const sentTexts = (history || []).filter((m) => m.from !== "customer").map((m) => m.text || "");
