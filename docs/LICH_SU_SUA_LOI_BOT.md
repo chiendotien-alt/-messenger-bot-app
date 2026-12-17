@@ -839,3 +839,8 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 
 - AI viết "em lên đơn ... giao trong 3-4 ngày" dạng khẳng định khi khách chưa đồng ý chiều dài → hệ thống chèn thêm câu xin chốt. Nay đổi chính câu AI thành câu hỏi (`lib/adviceConfirm.js`, `askWithinMessages`).
 - Tin có dòng trống (do gộp khi khách nhắn liền nhiều tin) nay gửi thành nhiều tin Messenger (`lib/bubbles.js`). Lịch sử chat vẫn lưu 1 tin như cũ; câu mở đầu quảng cáo và bảng đơn không tách.
+
+## 65. Hỏi chiều dài mà bot hỏi lại; size và chiều dài thành 2 tin (17/12/2026)
+- Khách "Dai vay nhieu cm shop": AI chỉ xin lại chiều cao cân nặng. Nay hệ thống lấy số đo từ thuộc tính để trả lời, chưa xin lại (câu bồi lo sau).
+- Tin tư vấn size + tin tư vấn chiều dài liền nhau → gộp 1 tin.
+- File: lib/lengthReply.js (mới), app/api/webhook/route.js, tests/lengthReply.test.mjs.

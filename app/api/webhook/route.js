@@ -60,6 +60,7 @@ import { getSentImageUrls,
 import { ownerPriceNote } from "@/lib/dealPrice";
 import { typingDelayMs } from "@/lib/typingDelay";
 import { splitBubbles } from "@/lib/bubbles";
+import { answerLength, mergeSizeLength } from "@/lib/lengthReply";
 import { hasLadder, computePriceContext, priceTurnNote, finalizePriceReply, buildSummaryText, buildOrderMessages, summarySentBefore, productNeedsVariant, isOrderClosingMessage, looksLikeOrderBlock } from "@/lib/priceLadder";
 
 // Chỉ coi là "kiểm tra đơn / xem lại đơn" khi nói về ĐƠN hoặc THÔNG TIN đặt hàng. "Kiểm tra hàng thoải mái", "ưng thì trả" (chính sách đổi trả) KHÔNG tính.
@@ -77,7 +78,7 @@ import { buildAdviceConfirm, askWithinMessages } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
 import { buildBodyChangeText, bodyReportRedundant, parseChangePairs, fixKeepWording } from "@/lib/bodyChange";
-import { lengthAdviceFor, lengthAdviceNote, fixLengthInMessages } from "@/lib/lengthByHeight";
+import { lengthAdviceFor, lengthAdviceNote, fixLengthInMessages, heightFromMessages } from "@/lib/lengthByHeight";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
@@ -1505,6 +1506,19 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // lưu vào messages.text_norm (nhắn bồi, tạo đơn... đọc từ đó) rồi tính lại trạng thái bằng bản đúng chính tả → không hỏi lại điều khách đã nói.
   let attrCurrentRule = attrCurrent;
   let rewrites = [];
+  // (17/12/2026) Chốt cuối trước khi gửi: khách hỏi chiều dài → trả lời số đo, chưa xin lại cao/nặng; size + chiều dài gộp 1 tin (lib/lengthReply.js)
+  const lengthPolish = (msgs) => {
+    if (!attrMode) return msgs;
+    try {
+      const answered = answerLength(msgs, { attrs, texts: attrCurrentRule, heightKnown: !!heightFromMessages(sizeMsgs(attrCurrentRule)), neutral: notesForbidPronouns(currentProduct?.notes) });
+      const out = mergeSizeLength(answered, attrs);
+      if (JSON.stringify(out) !== JSON.stringify(msgs)) console.log("Chỉnh tin chiều dài/size:", JSON.stringify(msgs), "→", JSON.stringify(out));
+      return out;
+    } catch (e) {
+      console.error("Lỗi chỉnh tin chiều dài (bỏ qua):", e.message);
+      return msgs;
+    }
+  };
   try {
     rewrites = pickRewrites(parsed, rewriteTargets);
     if (rewrites.length) {
@@ -1827,7 +1841,11 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // Model muốn dùng câu mở đầu quảng cáo (khách hỏi tương tự "giá bao nhiêu")
   if (parsed?.use_opening_product) {
     const p = products.find((x) => String(x.id) === String(parsed.use_opening_product));
-    if (!adminHandled && p && (p.openingScript || "").trim() && !openingAlreadySent(history, p)) return openingReply(p);
+    if (!adminHandled && p && (p.openingScript || "").trim() && !openingAlreadySent(history, p)) {
+      const opening = openingReply(p);
+      // Tin đầu tiên đã hỏi chiều dài → trả lời số đo trước, câu mở đầu giữ nguyên
+      return attrMode ? { ...opening, messages: [...answerLength([], { attrs, texts: attrCurrentRule, neutral: notesForbidPronouns(currentProduct?.notes) }), ...opening.messages] } : opening;
+    }
   }
 
   // Chọn ảnh cần gửi
@@ -2167,7 +2185,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       // nhưng câu mở đầu đã gửi rồi nên hệ thống không gửi lại → không còn gì để trả. Gọi lại AI, ép phải viết câu trả lời.
       console.warn("AI trả về messages rỗng.", { openingRequested, raw: (raw || "").slice(0, 300) });
       const retried = await retryForcedText(finalPrompt, contents, deadline, apiKeys, hardDeadline, groqPrompt);
-      if (retried.length) return { messages: retried, images: [], imageItems: [], imageNote: "" };
+      if (retried.length) return { messages: lengthPolish(retried), images: [], imageItems: [], imageNote: "" };
       // AI lỗi hẳn: im lặng, không gửi gì cho khách (chủ shop tự nhắn tay; khách nhắn tiếp thì bot thử lại bình thường)
       if (SILENT_ON_ERROR) {
         console.warn("AI không trả lời được → im lặng, chờ chủ shop hoặc tin tiếp theo của khách.");
@@ -2411,6 +2429,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     imageNote = "";
     badPhoneAsked = true;
   }
+  if (!badPhoneAsked && !forcedSummary && !ladderSent && !basicSent) messages = lengthPolish(messages);
   return { messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: badPhoneAsked || deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || cadenceAskAdded || attrAskAfterContactAdded || adviceConfirmAdded || (gaveContactThisTurn && !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim()))), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
 }
 
