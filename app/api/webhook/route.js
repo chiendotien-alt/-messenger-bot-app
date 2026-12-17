@@ -79,6 +79,8 @@ import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
 import { buildBodyChangeText, bodyReportRedundant, parseChangePairs, fixKeepWording } from "@/lib/bodyChange";
 import { lengthAdviceFor, lengthAdviceNote, fixLengthInMessages, heightFromMessages } from "@/lib/lengthByHeight";
+import { advisedIn, isListing, splitReplySentences } from "@/lib/attributes";
+import { cmToText } from "@/lib/bodyRules";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
@@ -2125,10 +2127,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
 
   // KIỂM TRA CUỐI: khách đã đưa số đo mà tin trả lời chưa nói giá trị (vd có chiều cao rồi nhưng chưa báo chiều dài váy)
   // → nhờ AI viết lại 1 lần, bắt buộc nói giá trị đó (AI hay quên vì chỉ bị nhắc bằng lời).
-  if (attrMode && !images.length && hardDeadline - Date.now() > 14000) {
+  if (attrMode && !images.length) {
     const due = measuredItems(attrNow).filter((x) => x.attr.values.length);
     const said = messages.join(" ");
-    const lacking = due.filter((x) => !matchValues(x.attr, said).length);
+    const lacking = due.filter((x) => !advisedIn(x.attr, said));
     // Các tin khách lượt này theo đúng thứ tự khách nhắn (cũ → mới), ưu tiên bản AI đã sửa chính tả ("4ok" → "40kg")
     const customerSeq = rewriteTargets
       .map((t) => {
@@ -2144,7 +2146,28 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     messages = keepCustomerOrder(messages);
     // Các mục khác đã đủ + chưa có SĐT → sau khi tư vấn xong phải xin SĐT + địa chỉ NGAY trong lượt này (không chờ khách nhắn tiếp)
     const askContact = !nextAttrToAsk(attrNow) && !String(mergedInfo?.phone || "").trim() && !deferNow.defer && !hesitateNow.hesitating;
-    if (lacking.length) {
+    // Giá trị hệ thống TÍNH ĐƯỢC từ bảng số đo → tự viết câu tư vấn, không cần gọi lại AI
+    const table = lacking.length
+      ? [...sizeAdviceFor(attrs, attrNow, sizeMsgs(attrCurrentRule), attrCurrentRule), ...lengthAdviceFor(attrs, attrNow, sizeMsgs(attrCurrentRule), attrCurrentRule)]
+      : [];
+    const fromTable = lacking.map((x) => table.find((t) => t.attr.name === x.attr.name));
+    if (lacking.length && fromTable.every(Boolean)) {
+      const neutral = notesForbidPronouns(currentProduct?.notes);
+      const pr = pronounsFrom(history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "").reverse().join("\n"), custTextNewest());
+      const who = neutral ? "" : `Dạ ${pr.kh} `;
+      const lines = fromTable.map((t) => {
+        const body = t.cm ? `cao ${cmToText(t.cm)}` : `nặng ${t.kg}kg`;
+        const line = `${who}${body} thì ${t.attr.name.toLowerCase()} ${t.label} là vừa ạ.`;
+        return line.charAt(0).toUpperCase() + line.slice(1);
+      });
+      // bỏ câu chỉ liệt kê các lựa chọn của mục đó, chèn lời tư vấn trước câu xin SĐT/địa chỉ (nếu có)
+      messages = messages
+        .map((m) => splitReplySentences(m).filter((s) => !lacking.some((x) => isListing(x.attr, s))).join(" "))
+        .filter(Boolean);
+      const at = messages.findIndex((m) => ["so dien thoai", "dia chi"].some((k) => askedTopics(m).has(k)));
+      messages.splice(at < 0 ? messages.length : at, 0, ...lines);
+      console.log("Tự thêm lời tư vấn theo bảng số đo:", lines.join(" | "));
+    } else if (lacking.length && hardDeadline - Date.now() > 14000) {
       console.log("Chưa tư vấn giá trị cho:", lacking.map((x) => x.attr.name).join(", "), "→ nhờ AI viết lại");
       const redo = await retryForAdvice(finalPrompt, contents, deadline, apiKeys, hardDeadline, lacking, messages, askContact, groqPrompt, customerSeq);
       const redoText = redo.join(" ");
