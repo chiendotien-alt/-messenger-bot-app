@@ -7,7 +7,7 @@ import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks, dropUnneededHeightAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
 import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
-import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi } from "@/lib/intentLabel";
+import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi, aiKeepsAdvice } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
 import { contactAskEvery, contactAskDue, cadenceContactAsk } from "@/lib/contactCadence";
@@ -71,7 +71,7 @@ function mentionsOrderCheck(t) {
   return ORDER_CHECK_RE.test(x);
 }
 import { aiOverridesConfirm } from "@/lib/aiOverConfirm";
-import { softenPushyChoice, messagesAskAttr, attributesComplete, applyItemsToStatus, productAttributes, attributeStatus, attributeTurnNote, composeVariant, progressedBy, topicsToUnblock, measuredItems, matchValues, reconcileWithReply, nextAttrToAsk, buildAttrAsk, colorCount, summaryDetail, confirmItems, buildConfirmAsk, sanitizeVariant } from "@/lib/attributes";
+import { softenPushyChoice, messagesAskAttr, attributesComplete, applyItemsToStatus, productAttributes, attributeStatus, attributeTurnNote, composeVariant, progressedBy, topicsToUnblock, measuredItems, matchValues, reconcileWithReply, nextAttrToAsk, buildAttrAsk, colorCount, summaryDetail, confirmItems, buildConfirmAsk, sanitizeVariant, softRefusalOnly } from "@/lib/attributes";
 import { pickAddressFromTexts } from "@/lib/pickAddress";
 import { aiSaysNotAddress } from "@/lib/addressNet";
 import { buildAdviceConfirm, askWithinMessages } from "@/lib/adviceConfirm";
@@ -1482,6 +1482,17 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     }
     saveIntent(senderId, aiIntent).catch(() => {});
   }
+  // AI ghi nhãn ý khách KHÁC "đổi / từ chối tư vấn" (khac / xin_anh) mà luật thấy lời từ chối "mềm" (vd "Mình kiểm hàng nếu ko đúng là mình gửi lại nha")
+  // → tin AI: không coi là khách từ chối size / chiều dài / màu đã tư vấn, nên không tự thêm lại câu tư vấn (lỗi 20/12/2026). Không có nhãn → chạy như cũ.
+  let attrKeepOpts = {};
+  if (attrMode && attrNow && aiKeepsAdvice(aiIntent) && attrCurrent.some((t) => softRefusalOnly(t))) {
+    attrKeepOpts = { aiKeepsAdvice: true };
+    const measuredBefore = measuredItems(attrNow).length;
+    Object.assign(attrNow, attributeStatus(attrs, attrHistory, attrCurrent, customerInfo?.variant, attrKeepOpts));
+    if (measuredItems(attrNow).length !== measuredBefore) {
+      console.log(`---- AI ghi nhãn "${aiIntent}" (khách không đổi / từ chối tư vấn) nhưng luật thấy lời từ chối mềm → tin AI, giữ size / chiều dài đã tư vấn`);
+    }
+  }
   if (parsed?.tinh_huong) console.log(`---- Tình huống AI tự ghi (nhãn luật: ${ruleLabel}):`, String(parsed.tinh_huong).slice(0, 300));
   // AI ghi tình huống là hỏi giá/ship/chất vải/ảnh/phân vân (không nói khách đưa địa chỉ) → hệ thống không tự nhặt địa chỉ từ tin khách
   const aiSaysNoAddress = aiSaysNotAddress(parsed?.tinh_huong);
@@ -1530,7 +1541,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       await Promise.all(rewrites.filter((r) => r.id).map((r) => setMessageNorm(r.id, r.norm).catch((e) => console.error("Lỗi lưu bản dịch chính tả (bỏ qua):", e.message))));
       attrCurrentRule = applyRewritesToTexts(attrCurrent, rewrites, rewriteTargets);
       if (attrMode && attrNow) {
-        Object.assign(attrNow, attributeStatus(attrs, attrHistory, attrCurrentRule, customerInfo?.variant));
+        Object.assign(attrNow, attributeStatus(attrs, attrHistory, attrCurrentRule, customerInfo?.variant, attrKeepOpts));
         console.log("---- Thuộc tính (sau khi dịch lại chính tả):", attrNow.list.map((x) => `${x.attr.name}=${x.state}${x.picked.length ? "(" + x.picked.join("+") + ")" : ""}`).join(" | "));
       } else {
         // Sản phẩm không có bảng thuộc tính: chỉ cần bỏ câu xin lại chiều cao / cân nặng khách đã đưa

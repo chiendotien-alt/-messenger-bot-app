@@ -844,3 +844,10 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Khách "Dai vay nhieu cm shop": AI chỉ xin lại chiều cao cân nặng. Nay hệ thống lấy số đo từ thuộc tính để trả lời, chưa xin lại (câu bồi lo sau).
 - Tin tư vấn size + tin tư vấn chiều dài liền nhau → gộp 1 tin.
 - File: lib/lengthReply.js (mới), app/api/webhook/route.js, tests/lengthReply.test.mjs.
+## 66. Khách nói "kiểm hàng nếu ko đúng gửi lại" mà bot nhắc lại size + chiều dài (20/12/2026)
+- Khách (1m55, 52kg, đã được tư vấn size M, dài 85cm): "Mình kiểm hàng nếu ko đúng là mình gửi lại nha". AI trả lời đúng chuyện kiểm hàng, nhưng hệ thống thêm 2 tin "Dạ chị nặng 52kg thì size M là vừa ạ" + "Dạ chị cao 1m55 thì chiều dài váy 85cm là vừa ạ".
+- Nguyên nhân: luật nhận ra chuyện xem / kiểm / trả hàng (DELIVERY_TALK_RE) chỉ biết "kiểm tra hàng", không biết "kiểm hàng" và "gửi lại" → "ko đúng" bị đọc là khách TỪ CHỐI size / chiều dài → hai mục tụt về "measured" → bước KIỂM TRA CUỐI tự thêm lại câu tư vấn. AI thì đã hiểu đúng nhưng nhãn y_khach chưa được dùng cho việc này.
+- Sửa 1 (luật): DELIVERY_TALK_RE hiểu thêm "kiểm hàng" và "nếu ko đúng / ko vừa / ko ưng ... (mình) gửi lại / trả lại / hoàn".
+- Sửa 2 (AI quyết trước): nhãn y_khach có thêm "doi_tu_van" (khách không đồng ý / muốn đổi size, chiều dài, màu). AI ghi "khac" hoặc "xin_anh" mà luật chỉ thấy lời từ chối MỀM (ko đúng / ko vừa / ko hợp / ko ưng... — không có lấy / chọn / muốn / mua, đổi, dài hơn, thôi) trong tin LƯỢT NÀY → tin AI, giữ size / chiều dài đã tư vấn. Từ chối rõ vẫn theo luật. AI không ghi nhãn (lỗi, model dự phòng quên) → chạy như cũ.
+- File: lib/attributes.js (DELIVERY_TALK_RE, softRefusalOnly, attributeStatus nhận opts.aiKeepsAdvice), lib/intentLabel.js (nhãn doi_tu_van, aiKeepsAdvice), lib/botPrompt.js (mô tả nhãn), app/api/webhook/route.js, tests/aiKeepsAdvice.test.mjs.
+- Giới hạn: tin cũ trong lịch sử vẫn đọc bằng luật (chỉ tin lượt này được AI quyết trước); các câu nói kiểu "kiểm hàng / gửi lại" đã được luật 1 che.
