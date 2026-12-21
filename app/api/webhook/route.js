@@ -78,6 +78,7 @@ import { buildAdviceConfirm, askWithinMessages } from "@/lib/adviceConfirm";
 import { addressInTexts, phoneInTexts } from "@/lib/contactGiven";
 import { fixPhoneO, cleanVnPhone, phoneProblem, invalidPhoneAsk, isBadPhoneAsk } from "@/lib/phoneCheck";
 import { buildBodyChangeText, bodyReportRedundant, parseChangePairs, fixKeepWording } from "@/lib/bodyChange";
+import { switchedSize } from "@/lib/habitSize";
 import { lengthAdviceFor, lengthAdviceNote, fixLengthInMessages, heightFromMessages } from "@/lib/lengthByHeight";
 import { advisedIn, isListing, splitReplySentences } from "@/lib/attributes";
 import { cmToText } from "@/lib/bodyRules";
@@ -1807,8 +1808,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     if (!hasAddr) return neutral ? "Shop xin địa chỉ nhận hàng nữa ạ?" : "Dạ mình cho shop xin địa chỉ nhận hàng nữa nhé?";
     return neutral ? "Shop đã nhận được thông tin, sẽ lên đơn và báo lại ạ." : "Dạ shop đã nhận được thông tin, sẽ lên đơn và báo lại mình nhé.";
   };
+  // Khách vừa đổi size (đồng ý câu hỏi đổi, hoặc nói thẳng "đổi 2xl") → cuối lượt bot phải báo lại (lib/habitSize.js)
+  const newSize = attrMode && attrNow && attrBefore ? switchedSize(attrBefore.list, attrNow.list) : "";
   // AI thấy tin khách chỉ lặp lại/xác nhận thông tin shop vừa chốt → không trả lời thêm (tránh "dạ em ghi nhận màu đen" lần nữa)
-  if (!mustReplyOrderInfo && !badPhoneNow && !attrNow?.bodyChange?.fresh && !ladderSummary && parsed?.no_reply === true && !messages.length && !parsed?.send_images && !parsed?.use_opening_product) {
+  if (!mustReplyOrderInfo && !badPhoneNow && !newSize && !attrNow?.bodyChange?.fresh && !ladderSummary && parsed?.no_reply === true && !messages.length && !parsed?.send_images && !parsed?.use_opening_product) {
     console.log("AI quyết định không trả lời (tin khách chỉ lặp lại thông tin đã chốt):", customerMessage);
     return { skip: true, deliberate: true };
   }
@@ -1822,7 +1825,11 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     const askBC = buildBodyChangeText(attrNow.bodyChange, { kh: toneBC.kh, neutral: notesForbidPronouns(currentProduct?.notes) });
     if (askBC) {
       console.log("Khách nói lại số đo, khác lựa chọn đã chọn → hệ thống báo lại + hỏi đổi:", attrNow.bodyChange.items.map((x) => `${x.attrName}: ${x.chosen}→${x.rec}${x.same ? " (trùng)" : ""}`).join("; "));
-      return { messages: [askBC], images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics: [], knownTopics: [], systemOrder: false };
+      // Khách kể thói quen mà trong lượt này còn HỎI chuyện khác → vẫn giữ câu trả lời của AI (bỏ câu nói về size / xin SĐT, địa chỉ)
+      const answers = attrNow.bodyChange.habit && /\?/.test(attrCurrent.join(" "))
+        ? messages.filter((m) => !/size|số điện thoại|sđt|địa chỉ|đổi/iu.test(m))
+        : [];
+      return { messages: [...answers, askBC], images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics: [], knownTopics: [], systemOrder: false };
     }
   }
   const bodyReportText =
@@ -2222,6 +2229,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   if (!messages.length && !images.length && mustReplyOrderInfo) {
     return { messages: bodyReportText ? [bodyReportText, orderInfoReply()] : [orderInfoReply()], images: [], imageItems: [], imageNote: "", hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: true, unblockTopics };
   }
+  // Khách vừa đồng ý đổi size mà AI không viết gì → vẫn phải báo đã đổi
+  if (!messages.length && !images.length && newSize) {
+    messages = [`Dạ vâng, em đổi sang size ${newSize} cho ${notesForbidPronouns(currentProduct?.notes) ? "mình" : ladderTone([]).kh} ạ`];
+  }
   if (!messages.length) {
     // Model chỉ yêu cầu gửi ảnh mà quên viết câu dẫn → tự thêm 1 câu ngắn
     if (images.length) {
@@ -2483,6 +2494,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     badPhoneAsked = true;
   }
   if (!badPhoneAsked && !forcedSummary && !ladderSent && !basicSent) messages = lengthPolish(messages);
+  if (newSize && !badPhoneAsked && !forcedSummary && !ladderSent && !basicSent && !messages.join(" ").toLowerCase().includes(newSize.toLowerCase())) {
+    const khNew = notesForbidPronouns(currentProduct?.notes) ? "mình" : ladderTone(messages).kh;
+    messages = [`Dạ vâng, em đổi sang size ${newSize} cho ${khNew} ạ`, ...messages.filter((m) => !/^\s*dạ(\s+vâng)?(\s+ạ)?[.!]*\s*$/iu.test(m))];
+  }
   return { messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: badPhoneAsked || deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || cadenceAskAdded || attrAskAfterContactAdded || adviceConfirmAdded || (gaveContactThisTurn && !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim()))), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
 }
 

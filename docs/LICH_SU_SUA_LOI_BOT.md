@@ -851,3 +851,10 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Sửa 2 (AI quyết trước): nhãn y_khach có thêm "doi_tu_van" (khách không đồng ý / muốn đổi size, chiều dài, màu). AI ghi "khac" hoặc "xin_anh" mà luật chỉ thấy lời từ chối MỀM (ko đúng / ko vừa / ko hợp / ko ưng... — không có lấy / chọn / muốn / mua, đổi, dài hơn, thôi) trong tin LƯỢT NÀY → tin AI, giữ size / chiều dài đã tư vấn. Từ chối rõ vẫn theo luật. AI không ghi nhãn (lỗi, model dự phòng quên) → chạy như cũ.
 - File: lib/attributes.js (DELIVERY_TALK_RE, softRefusalOnly, attributeStatus nhận opts.aiKeepsAdvice), lib/intentLabel.js (nhãn doi_tu_van, aiKeepsAdvice), lib/botPrompt.js (mô tả nhãn), app/api/webhook/route.js, tests/aiKeepsAdvice.test.mjs.
 - Giới hạn: tin cũ trong lịch sử vẫn đọc bằng luật (chỉ tin lượt này được AI quyết trước); các câu nói kiểu "kiểm hàng / gửi lại" đã được luật 1 che.
+
+## 67. Khách nói "chị hay mặc 2 xl" mà đơn vẫn size XL (21/12/2026)
+- Khách lo XL chật, nhắn "Chị hay mặc 2 xl" ngay sau khi bot xin SĐT. AI trả lời size 2XL nhưng hệ thống vẫn ghi XL.
+- Nguyên nhân: (1) sau câu xin SĐT, tin không có chữ size/lấy/đổi bị coi là tin liên hệ; (2) câu "em đổi sang size 2xl cho mình nhé" bị cắt vì "cho mình nhé" bị tưởng là câu hỏi lại; (3) "2 xl" bị đọc là XL; (4) "2xl" lặp 2 lần bị ghi cả 2XL và XL.
+- Yêu cầu chủ shop: khách kể thói quen → bot HỎI LẠI "Dạ vậy em đổi sang size 2XL cho chị nhé?" rồi mới đổi. Đồng ý → 2XL; "không" / "giữ XL" → XL; không trả lời mà gửi SĐT/địa chỉ → 2XL; nói thẳng "đổi 2xl" / "lấy 2xl" → đổi luôn. Đổi xong bot báo lại.
+- File: lib/habitSize.js (mới), lib/attributes.js, lib/bodyChange.js, lib/orderFacts.js, lib/replyDedupe.js, app/api/webhook/route.js, tests/habitSize.test.mjs.
+- Kiểm tra: 867 test, 850 đạt, 17 lỗi có sẵn (giống bản gốc). Đã chạy giả lập đoạn chat với AI và cơ sở dữ liệu giả, bảng size giả định; chưa thử với Gemini thật.
