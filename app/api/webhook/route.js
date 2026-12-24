@@ -6,7 +6,7 @@
 import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks, dropUnneededHeightAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
-import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
+import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems, asksSizeChart, sizeChartCodes } from "@/lib/imageAsk";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi, aiKeepsAdvice } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -1910,6 +1910,9 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const photoDecision = photoGate({ level: photoLevel, aiIntent });
   if (photoDecision.vetoedByAi) console.log(`---- Luật thấy chữ ảnh/hình nhưng AI ghi nhãn "${aiIntent}" (không xin ảnh) → không gửi ảnh`);
   const photoWord = photoDecision.allow;
+  // Lỗi 22/12/2026: khách hỏi "Shop có bảng size không?" mà bot chỉ nhắn "shop gửi chị xem trước ạ", không gửi ảnh → gửi đúng ảnh chủ shop đặt tên "bảng size" (lib/imageAsk.js)
+  const chartProduct = currentProduct || (products.length === 1 ? products[0] : null);
+  const chartCodes = chartProduct && asksSizeChart(allCurrent) ? sizeChartCodes(chartProduct) : [];
   // Khách TỰ GỬI ảnh: chỉ cho bot gửi ảnh lại khi khách HỎI về ảnh ("có mẫu này không", "giống cái này", "giá bao nhiêu", dấu ?).
   // Ảnh trơn / "lấy màu này" (khách chụp màn hình ảnh của shop để chỉ màu mình chọn) → KHÔNG gửi lại ảnh, chỉ xác nhận bằng chữ.
   const customerAsksAboutImage = /\?|giong|tuong tu|y chang|gia\b|bao nhieu|(?<![a-z])(?:co|con)(?![a-z])[^.!?]{0,30}(?<![a-z])(?:khong|ko|k|hong|ha)(?![a-z])/.test(normKey(allCurrent));
@@ -1919,16 +1922,20 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // Lỗi 04/12/2026: trước đây có thêm điều kiện "chủ shop chưa từng nhắn tay cho khách" (!adminHandled) → khách nào chủ shop đã nhắn tay thì CHỐT CHẶN này tắt hẳn,
   // khách chỉ hỏi giá mà bot vẫn gửi 4 ảnh mặc định. Giờ khách nào cũng như nhau (xem imagesUnasked trong lib/imageAsk.js).
   const unaskedImages = imagesUnasked({
-    photoWord,
+    photoWord: photoWord || chartCodes.length > 0,
     catalogQuestion: isCatalogQuestion(allCurrent),
     catalogByAi,
     hasCustomerImages: customerImages.length > 0,
     customerAsksAboutImage,
   });
-  const blockImages = (orderInfoNow && !askedForPhotos && !isCatalogQuestion(msgText) && !catalogByAi) || unaskedImages || (modelPhotoAsk && !hasRealPhotos);
+  const blockImages = (orderInfoNow && !askedForPhotos && !isCatalogQuestion(msgText) && !catalogByAi && !chartCodes.length) || unaskedImages || (modelPhotoAsk && !hasRealPhotos);
   if (blockImages) {
     if (parsed?.send_images || strayImages || parsed?.send_catalog) console.log("Chặn gửi ảnh: khách không xin xem ảnh:", msgText.slice(0, 80));
     req = null;
+  }
+  if (!blockImages && chartCodes.length) {
+    req = { product_id: chartProduct.id, image_ids: chartCodes.slice(0, 1) };
+    console.log("Khách xin bảng size → gửi ảnh bảng size trong kho ảnh:", chartCodes[0]);
   }
   // AI muốn gửi ảnh nhưng ghi sai định dạng (thiếu product_id, hoặc chỉ viết chữ send_images) → dùng sản phẩm khách đang hỏi
   if (!blockImages && !req?.product_id && (parsed?.send_images || strayImages)) {

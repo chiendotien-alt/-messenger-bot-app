@@ -858,3 +858,16 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Yêu cầu chủ shop: khách kể thói quen → bot HỎI LẠI "Dạ vậy em đổi sang size 2XL cho chị nhé?" rồi mới đổi. Đồng ý → 2XL; "không" / "giữ XL" → XL; không trả lời mà gửi SĐT/địa chỉ → 2XL; nói thẳng "đổi 2xl" / "lấy 2xl" → đổi luôn. Đổi xong bot báo lại.
 - File: lib/habitSize.js (mới), lib/attributes.js, lib/bodyChange.js, lib/orderFacts.js, lib/replyDedupe.js, app/api/webhook/route.js, tests/habitSize.test.mjs.
 - Kiểm tra: 867 test, 850 đạt, 17 lỗi có sẵn (giống bản gốc). Đã chạy giả lập đoạn chat với AI và cơ sở dữ liệu giả, bảng size giả định; chưa thử với Gemini thật.
+
+## 68. Khách nhắn "85 ngắn em à" bị đọc thành khách trả giá 85k (22/12/2026)
+- Khách chê chiều dài 85cm ngắn ("85 ngắn em à"), bot trả lời "Dạ 85k thì em chưa để được ạ, 1 cái em để chị 210k nha".
+- Nguyên nhân: khi đọc số tiền, code bỏ dấu tiếng Việt nên "ngắn" thành "ngan" giống "ngàn" (nghìn) → "85 ngắn" = 85.000đ.
+- Sửa (lib/priceLadder.js): chữ "ngắn / ngăn" CÓ dấu không bao giờ tính là tiền. Khách gõ không dấu "85 ngan em a" mà bot vừa nói "dài 85cm" thì cũng không tính là tiền.
+- Test: tests/ngan.test.mjs. Chạy lại đúng đoạn chat: bản cũ ra câu 85k, bản mới không còn.
+
+## 69. Khách nói "lưng 110" / "vòng 2 >90", chủ shop nhắn "cạp mặc đến tầm 100" và bot không gửi bảng size (22/12/2026)
+- "Lưng 110cm" bị đọc thành chiều dài váy (bot trả lời "110cm em chưa có, 92cm gần nhất"). Nguyên nhân: danh sách số đo cơ thể chỉ có eo, bụng, mông, ngực.
+- Chủ shop gõ tay "Cạp mặc đến tầm 100 ạ" bị đọc thành giá 100k đã thỏa thuận → đơn ghi "Tổng tiền: 100k". Nguyên nhân: số trần trong tin chủ shop được coi là giá.
+- Khách hỏi "Shop có bảng size không?" → bot hứa "shop gửi chị xem trước ạ" nhưng không gửi ảnh, chủ shop phải gửi tay. Nguyên nhân: luật chặn ảnh chỉ nhận "xem bảng size", "xin ảnh bảng size".
+- Sửa: lib/attributes.js (lưng, cạp + số, vòng 1/2/3 là vòng eo), lib/dealPrice.js (số sau cạp/lưng/eo/vòng 2 và "mặc được đến tầm N" không phải tiền), lib/priceLadder.js, lib/customerTurn.js, lib/botPrompt.js (dặn AI lưng/cạp/vòng 2 = vòng eo), lib/imageAsk.js + app/api/webhook/route.js (khách hỏi bảng size / có những size nào thì gửi ảnh chủ shop đặt tên "bảng size" trong kho ảnh).
+- Test: tests/waistAndSizeChart.test.mjs. Chạy lại đúng đoạn chat: bản cũ không gửi ảnh, bản mới gửi ảnh bảng size.
