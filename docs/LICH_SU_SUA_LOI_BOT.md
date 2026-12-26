@@ -879,3 +879,7 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 ## 71. Bot tự gửi lại bảng size khi khách chỉ nhắc tới (26/12/2026)
 - Khách: "lấy size XL ... theo như bảng size e cho phía trên" → bot gửi lại ảnh (lộ ra sau mục 70).
 - Sửa: lib/imageAsk.js (asksSizeChart) bỏ qua câu nhắc lại, trừ khi có kèm lời xin gửi. Test: tests/size-chart-ref.test.mjs.
+
+## 72. "1m52,53 kg" không đọc được cân nặng, bot không hỏi màu (26/12/2026)
+- Số dính sau dấu phẩy bị bỏ qua → câu AI xin cân nặng bị cắt, không còn câu hỏi màu.
+- Sửa: lib/bodyRules.js, lib/replyDedupe.js đọc được kiểu này; lib/colorAsk.js thêm câu hỏi màu khi còn thiếu. Test: tests/comma-weight-color.test.mjs.

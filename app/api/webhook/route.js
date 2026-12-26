@@ -83,6 +83,7 @@ import { lengthAdviceFor, lengthAdviceNote, fixLengthInMessages, heightFromMessa
 import { advisedIn, isListing, splitReplySentences } from "@/lib/attributes";
 import { cmToText } from "@/lib/bodyRules";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
+import { missingColorAsk } from "@/lib/colorAsk";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
 import { cleanReplyList } from "@/lib/replyGuard";
@@ -2452,6 +2453,15 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       else console.log("Khách đã đủ SĐT/địa chỉ, AI vừa tư vấn nốt mà không còn câu hỏi → thêm câu xin chốt:", conf);
       messages = asked || [...messages, conf];
       adviceConfirmAdded = true;
+    }
+  }
+  // Vừa tư vấn size/dài theo số đo, khách chưa chọn màu, tin không còn câu hỏi → hỏi màu (lib/colorAsk.js)
+  if (attrMode && !forcedSummary && !ladderSent && !basicSent && !deferNow.defer && !hesitateNow.hesitating && !isWorryText(currentTexts.join(" "))) {
+    const trM = pronounsFrom(history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "").reverse().join("\n"), custTextNewest());
+    const colorAsk = missingColorAsk({ status: attrNow, messages, kh: trM.kh, neutral: notesForbidPronouns(currentProduct?.notes) });
+    if (colorAsk) {
+      console.log("Khách chưa chọn màu mà tin không còn câu hỏi → thêm:", colorAsk);
+      messages = [...messages, colorAsk];
     }
   }
   // Câu báo số đo (trùng lựa chọn) đi TRƯỚC các tin còn lại của lượt này
