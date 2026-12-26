@@ -883,3 +883,7 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 ## 72. "1m52,53 kg" không đọc được cân nặng, bot không hỏi màu (26/12/2026)
 - Số dính sau dấu phẩy bị bỏ qua → câu AI xin cân nặng bị cắt, không còn câu hỏi màu.
 - Sửa: lib/bodyRules.js, lib/replyDedupe.js đọc được kiểu này; lib/colorAsk.js thêm câu hỏi màu khi còn thiếu. Test: tests/comma-weight-color.test.mjs.
+
+## 73. "1m52 ,53kg": sót cân nặng, tư vấn dài và size bị tách (26/12/2026)
+- Đọc được cân nặng khi có dấu cách trước dấu phẩy (bổ sung mục 72).
+- Câu tư vấn theo số đo được chèn trước câu hỏi màu để gộp được với câu chiều dài.

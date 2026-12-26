@@ -4,7 +4,7 @@ import { bodyInfoGiven } from "../lib/replyDedupe.js";
 import { missingColorAsk } from "../lib/colorAsk.js";
 
 test("đọc được cân nặng khi viết dính dấu phẩy", () => {
-  assert.deepEqual(bodyInfoGiven(["1m52,53 kg"]), { height: true, weight: true });
+  for (const t of ["1m52,53 kg", "1m52 ,53kg", "1m52 , 53kg", "1m52, 53kg"]) assert.deepEqual(bodyInfoGiven([t]), { height: true, weight: true }, t);
 });
 
 const status = (color) => ({ list: [

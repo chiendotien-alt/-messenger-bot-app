@@ -2191,7 +2191,8 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       messages = messages
         .map((m) => splitReplySentences(m).filter((s) => !lacking.some((x) => isListing(x.attr, s))).join(" "))
         .filter(Boolean);
-      const at = messages.findIndex((m) => ["so dien thoai", "dia chi"].some((k) => askedTopics(m).has(k)));
+      // Chèn TRƯỚC câu hỏi màu / xin SĐT / địa chỉ, để gộp được với câu tư vấn chiều dài
+      const at = messages.findIndex((m) => ["mau", "so dien thoai", "dia chi"].some((k) => askedTopics(m).has(k)));
       messages.splice(at < 0 ? messages.length : at, 0, ...lines);
       console.log("Tự thêm lời tư vấn theo bảng số đo:", lines.join(" | "));
     } else if (lacking.length && hardDeadline - Date.now() > 14000) {
