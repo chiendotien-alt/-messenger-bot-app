@@ -2026,7 +2026,8 @@ async function generateReply(senderId, customerMessage, customerImages, settings
 
       picked = picked.slice(0, MAX_IMAGES);
       // ẢNH ĐÃ GỬI RỒI (trong cuộc chat này) thì KHÔNG gửi lại, trừ khi khách xin xem lại. Thay vào đó nói thông tin bạn mẫu.
-      const wantsResend = /\b(gui lai|xem lai|lan nua|them lan nua)\b/.test(normKey(allCurrent));
+      // Lỗi 26/12/2026: khách hỏi bảng size mà ảnh đã gửi trước đó → bị chặn, bot hứa gửi nhưng không có ảnh. Khách hỏi bảng size thì luôn gửi lại.
+      const wantsResend = chartCodes.length > 0 || /\b(gui lai|xem lai|lan nua|them lan nua)\b/.test(normKey(allCurrent));
       if (!wantsResend && picked.length) {
         const sentSet = await getSentImageUrls(senderId).catch(() => new Set());
         const dropped = picked.filter((x) => sentSet.has(x.url));

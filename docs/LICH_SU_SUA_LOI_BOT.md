@@ -871,3 +871,7 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Khách hỏi "Shop có bảng size không?" → bot hứa "shop gửi chị xem trước ạ" nhưng không gửi ảnh, chủ shop phải gửi tay. Nguyên nhân: luật chặn ảnh chỉ nhận "xem bảng size", "xin ảnh bảng size".
 - Sửa: lib/attributes.js (lưng, cạp + số, vòng 1/2/3 là vòng eo), lib/dealPrice.js (số sau cạp/lưng/eo/vòng 2 và "mặc được đến tầm N" không phải tiền), lib/priceLadder.js, lib/customerTurn.js, lib/botPrompt.js (dặn AI lưng/cạp/vòng 2 = vòng eo), lib/imageAsk.js + app/api/webhook/route.js (khách hỏi bảng size / có những size nào thì gửi ảnh chủ shop đặt tên "bảng size" trong kho ảnh).
 - Test: tests/waistAndSizeChart.test.mjs. Chạy lại đúng đoạn chat: bản cũ không gửi ảnh, bản mới gửi ảnh bảng size.
+
+## 70. Khách hỏi bảng size, bot nói gửi nhưng không có ảnh (26/12/2026)
+- Log: "Không gửi lại 1 ảnh đã gửi cho khách: S3". Ảnh bảng size đã gửi trước đó nên bị luật chống gửi trùng bỏ mất, câu chữ thì vẫn gửi.
+- Sửa: app/api/webhook/route.js — khách hỏi bảng size thì luôn gửi lại ảnh. Ảnh khác vẫn không gửi trùng.
