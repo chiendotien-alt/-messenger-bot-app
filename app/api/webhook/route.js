@@ -83,7 +83,6 @@ import { lengthAdviceFor, lengthAdviceNote, fixLengthInMessages, heightFromMessa
 import { advisedIn, isListing, splitReplySentences } from "@/lib/attributes";
 import { cmToText } from "@/lib/bodyRules";
 import { customerTouchesInfo as touchesInfo, protectFromKnownAskCleaner } from "@/lib/knownInfo";
-import { missingColorAsk } from "@/lib/colorAsk";
 import { fixGluedSize, fixUnitWords, removeRepeatedAsks, removeInfoAsks, recentAskedTopics, softenRepeatedInfoAsks, askedTopics, notesForbidPronouns, pronounsFrom, isWorryText, bodyInfoGiven, looksLikeAddress, looksLikeAddressStrict, isLocationOnlyText, HEIGHT_TEXT_RE as HEIGHT_RE, WEIGHT_TEXT_RE as WEIGHT_RE } from "@/lib/replyDedupe";
 import { readAskConfig, maybeRunNudge } from "@/lib/nudge";
 import { cleanReplyList } from "@/lib/replyGuard";
@@ -2027,8 +2026,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
 
       picked = picked.slice(0, MAX_IMAGES);
       // ẢNH ĐÃ GỬI RỒI (trong cuộc chat này) thì KHÔNG gửi lại, trừ khi khách xin xem lại. Thay vào đó nói thông tin bạn mẫu.
-      // Lỗi 26/12/2026: khách hỏi bảng size mà ảnh đã gửi trước đó → bị chặn, bot hứa gửi nhưng không có ảnh. Khách hỏi bảng size thì luôn gửi lại.
-      const wantsResend = chartCodes.length > 0 || /\b(gui lai|xem lai|lan nua|them lan nua)\b/.test(normKey(allCurrent));
+      const wantsResend = /\b(gui lai|xem lai|lan nua|them lan nua)\b/.test(normKey(allCurrent));
       if (!wantsResend && picked.length) {
         const sentSet = await getSentImageUrls(senderId).catch(() => new Set());
         const dropped = picked.filter((x) => sentSet.has(x.url));
@@ -2191,8 +2189,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       messages = messages
         .map((m) => splitReplySentences(m).filter((s) => !lacking.some((x) => isListing(x.attr, s))).join(" "))
         .filter(Boolean);
-      // Chèn TRƯỚC câu hỏi màu / xin SĐT / địa chỉ, để gộp được với câu tư vấn chiều dài
-      const at = messages.findIndex((m) => ["mau", "so dien thoai", "dia chi"].some((k) => askedTopics(m).has(k)));
+      const at = messages.findIndex((m) => ["so dien thoai", "dia chi"].some((k) => askedTopics(m).has(k)));
       messages.splice(at < 0 ? messages.length : at, 0, ...lines);
       console.log("Tự thêm lời tư vấn theo bảng số đo:", lines.join(" | "));
     } else if (lacking.length && hardDeadline - Date.now() > 14000) {
@@ -2454,15 +2451,6 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       else console.log("Khách đã đủ SĐT/địa chỉ, AI vừa tư vấn nốt mà không còn câu hỏi → thêm câu xin chốt:", conf);
       messages = asked || [...messages, conf];
       adviceConfirmAdded = true;
-    }
-  }
-  // Vừa tư vấn size/dài theo số đo, khách chưa chọn màu, tin không còn câu hỏi → hỏi màu (lib/colorAsk.js)
-  if (attrMode && !forcedSummary && !ladderSent && !basicSent && !deferNow.defer && !hesitateNow.hesitating && !isWorryText(currentTexts.join(" "))) {
-    const trM = pronounsFrom(history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "").reverse().join("\n"), custTextNewest());
-    const colorAsk = missingColorAsk({ status: attrNow, messages, kh: trM.kh, neutral: notesForbidPronouns(currentProduct?.notes) });
-    if (colorAsk) {
-      console.log("Khách chưa chọn màu mà tin không còn câu hỏi → thêm:", colorAsk);
-      messages = [...messages, colorAsk];
     }
   }
   // Câu báo số đo (trùng lựa chọn) đi TRƯỚC các tin còn lại của lượt này
