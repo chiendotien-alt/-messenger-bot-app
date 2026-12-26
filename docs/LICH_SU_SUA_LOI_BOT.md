@@ -875,3 +875,7 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 ## 70. Khách hỏi bảng size, bot nói gửi nhưng không có ảnh (26/12/2026)
 - Log: "Không gửi lại 1 ảnh đã gửi cho khách: S3". Ảnh bảng size đã gửi trước đó nên bị luật chống gửi trùng bỏ mất, câu chữ thì vẫn gửi.
 - Sửa: app/api/webhook/route.js — khách hỏi bảng size thì luôn gửi lại ảnh. Ảnh khác vẫn không gửi trùng.
+
+## 71. Bot tự gửi lại bảng size khi khách chỉ nhắc tới (26/12/2026)
+- Khách: "lấy size XL ... theo như bảng size e cho phía trên" → bot gửi lại ảnh (lộ ra sau mục 70).
+- Sửa: lib/imageAsk.js (asksSizeChart) bỏ qua câu nhắc lại, trừ khi có kèm lời xin gửi. Test: tests/size-chart-ref.test.mjs.
