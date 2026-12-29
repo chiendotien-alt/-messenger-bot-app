@@ -863,3 +863,7 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 - Dấu phẩy/chấm dính liền làm luật tưởng 53 là phần lẻ → bot xin lại cân nặng, mất câu hỏi màu.
 - Sửa: tách chiều cao và cân nặng trước khi đọc (lib/gluedBody.js, dùng ở lib/replyDedupe.js và lib/customerRewrite.js). Test: tests/gluedBody.test.mjs.
 - Chỉ sửa phần đọc; không thêm lớp tự nối câu hỏi màu.
+
+## 71. Khách hỏi "Shop có bảng size không" mà bot không gửi ảnh (29/12/2026)
+- Bộ chặn ảnh không thấy chữ "ảnh/hình/xem" nên chặn, câu "em gửi bảng size" vẫn đi.
+- Sửa: lib/sizeChart.js + app/api/webhook/route.js: xin bảng size thì gửi đúng ảnh đặt tên "bảng size" (kể cả đã gửi trước đó); không có ảnh thì không hứa gửi. Test: tests/sizeChart.test.mjs.

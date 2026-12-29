@@ -7,6 +7,7 @@ import { isShortMessage, burstWaitApplies } from "@/lib/shortMessage";
 import { crossCheckBody, applyCrossBody, dropKnownBodyAsks, dropUnneededHeightAsks } from "@/lib/bodyCross";
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
 import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
+import { asksSizeChart, sizeChartImage, dropSizeChartPromise } from "@/lib/sizeChart";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi, aiKeepsAdvice } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -1811,7 +1812,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // Khách vừa đổi size (đồng ý câu hỏi đổi, hoặc nói thẳng "đổi 2xl") → cuối lượt bot phải báo lại (lib/habitSize.js)
   const newSize = attrMode && attrNow && attrBefore ? switchedSize(attrBefore.list, attrNow.list) : "";
   // AI thấy tin khách chỉ lặp lại/xác nhận thông tin shop vừa chốt → không trả lời thêm (tránh "dạ em ghi nhận màu đen" lần nữa)
-  if (!mustReplyOrderInfo && !badPhoneNow && !newSize && !attrNow?.bodyChange?.fresh && !ladderSummary && parsed?.no_reply === true && !messages.length && !parsed?.send_images && !parsed?.use_opening_product) {
+  if (!mustReplyOrderInfo && !badPhoneNow && !newSize && !attrNow?.bodyChange?.fresh && !ladderSummary && parsed?.no_reply === true && !messages.length && !asksSizeChart(currentTexts.join(". ")) && !parsed?.send_images && !parsed?.use_opening_product) {
     console.log("AI quyết định không trả lời (tin khách chỉ lặp lại thông tin đã chốt):", customerMessage);
     return { skip: true, deliberate: true };
   }
@@ -1872,8 +1873,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     }
   }
 
+  const sizeChartAsk = asksSizeChart(currentTexts.join(". "));
+
   // Model muốn dùng câu mở đầu quảng cáo (khách hỏi tương tự "giá bao nhiêu")
-  if (parsed?.use_opening_product) {
+  if (parsed?.use_opening_product && !sizeChartAsk) {
     const p = products.find((x) => String(x.id) === String(parsed.use_opening_product));
     if (!adminHandled && p && (p.openingScript || "").trim() && !openingAlreadySent(history, p)) {
       const opening = openingReply(p);
@@ -2068,6 +2071,29 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       imageItems = cat.map((url) => ({ url, title: cp.name }));
       imageNote = `📷 [Bot đã gửi ảnh tổng hợp mẫu mã của "${cp.name}"]`;
       console.log("Gửi ảnh tổng hợp mẫu mã cho khách:", customerMessage);
+    }
+  }
+
+  // KHÁCH XIN BẢNG SIZE → hệ thống gửi đúng ảnh tên "bảng size" (kể cả đã gửi trước đó), không phụ thuộc bộ chặn ảnh hay AI chọn mã nào
+  if (sizeChartAsk) {
+    const cp = currentProduct || (products.length === 1 ? products[0] : null);
+    const chart = sizeChartImage(cp);
+    const tn = ladderTone(messages);
+    const neutral = notesForbidPronouns(cp?.notes);
+    if (chart) {
+      // Khách xin kèm ảnh khác ("bảng size với ảnh thật") thì giữ các ảnh đó, không thì chỉ gửi bảng size
+      const alsoOther = /(?<![\p{L}])(ảnh thật|hình thật|thực tế|feedback|video|màu|mẫu)(?![\p{L}])/iu.test(currentTexts.join(" "));
+      const others = alsoOther ? imageItems.filter((x) => x.url !== chart.url) : [];
+      imageItems = [{ url: chart.url, title: chart.label }, ...others].slice(0, MAX_IMAGES);
+      images = imageItems.map((x) => x.url);
+      imageNote = `📷 [Bot đã gửi ${images.length} ảnh của "${cp.name}": ${imageItems.map((x) => x.title).join(", ")}]`;
+      repeatInfo = null;
+      if (!messages.length) messages = [neutral ? "Dạ shop gửi mình bảng size ạ." : `Dạ ${tn.tu} gửi ${tn.kh} bảng size ạ.`];
+      console.log("Khách xin bảng size → gửi ảnh bảng size:", chart.label);
+    } else {
+      messages = dropSizeChartPromise(messages);
+      if (!messages.length) messages = [neutral ? "Dạ shop chưa có ảnh bảng size ạ." : "Dạ bên em chưa có ảnh bảng size ạ."];
+      console.log("Khách xin bảng size nhưng sản phẩm chưa có ảnh đặt tên \"bảng size\".");
     }
   }
 
