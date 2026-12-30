@@ -867,3 +867,7 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 ## 71. Khách hỏi "Shop có bảng size không" mà bot không gửi ảnh (29/12/2026)
 - Bộ chặn ảnh không thấy chữ "ảnh/hình/xem" nên chặn, câu "em gửi bảng size" vẫn đi.
 - Sửa: lib/sizeChart.js + app/api/webhook/route.js: xin bảng size thì gửi đúng ảnh đặt tên "bảng size" (kể cả đã gửi trước đó); không có ảnh thì không hứa gửi. Test: tests/sizeChart.test.mjs.
+
+## 72. "Xin mẫu em ơi", "Chụp cả váy xen dáng", "Xem lại dáng váy" chỉ được "Dạ vâng ạ" (30/12/2026)
+- Bộ lọc ảnh đòi có chữ ảnh/hình/xem... nên chặn, kể cả khi AI hiểu đúng.
+- Sửa: tin nhãn y_khach="xin_anh" của AI (gửi đúng 1 ảnh), thêm cụm dự phòng ở lib/photoIntent.js; không gửi được thì hỏi lại thay vì "Dạ vâng ạ". Test: tests/photoIntent.test.mjs.

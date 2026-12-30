@@ -8,6 +8,7 @@ import { crossCheckBody, applyCrossBody, dropKnownBodyAsks, dropUnneededHeightAs
 import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
 import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
 import { asksSizeChart, sizeChartImage, dropSizeChartPromise } from "@/lib/sizeChart";
+import { asksModelShot, blocksAiPhoto } from "@/lib/photoIntent";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi, aiKeepsAdvice } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -1812,7 +1813,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // Khách vừa đổi size (đồng ý câu hỏi đổi, hoặc nói thẳng "đổi 2xl") → cuối lượt bot phải báo lại (lib/habitSize.js)
   const newSize = attrMode && attrNow && attrBefore ? switchedSize(attrBefore.list, attrNow.list) : "";
   // AI thấy tin khách chỉ lặp lại/xác nhận thông tin shop vừa chốt → không trả lời thêm (tránh "dạ em ghi nhận màu đen" lần nữa)
-  if (!mustReplyOrderInfo && !badPhoneNow && !newSize && !attrNow?.bodyChange?.fresh && !ladderSummary && parsed?.no_reply === true && !messages.length && !asksSizeChart(currentTexts.join(". ")) && !parsed?.send_images && !parsed?.use_opening_product) {
+  if (!mustReplyOrderInfo && !badPhoneNow && !newSize && !attrNow?.bodyChange?.fresh && !ladderSummary && parsed?.no_reply === true && !messages.length && !asksSizeChart(currentTexts.join(". ")) && !asksModelShot(currentTexts.join(". ")) && !parsed?.send_images && !parsed?.use_opening_product) {
     console.log("AI quyết định không trả lời (tin khách chỉ lặp lại thông tin đã chốt):", customerMessage);
     return { skip: true, deliberate: true };
   }
@@ -1876,7 +1877,9 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const sizeChartAsk = asksSizeChart(currentTexts.join(". "));
 
   // Model muốn dùng câu mở đầu quảng cáo (khách hỏi tương tự "giá bao nhiêu")
-  if (parsed?.use_opening_product && !sizeChartAsk) {
+  const shotByRule = asksModelShot(currentTexts.join(". "));
+
+  if (parsed?.use_opening_product && !sizeChartAsk && !shotByRule) {
     const p = products.find((x) => String(x.id) === String(parsed.use_opening_product));
     if (!adminHandled && p && (p.openingScript || "").trim() && !openingAlreadySent(history, p)) {
       const opening = openingReply(p);
@@ -2097,6 +2100,37 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     }
   }
 
+  // KHÁCH XIN XEM MẪU / DÁNG theo cách nói bất kỳ: AI hiểu là xin ảnh (mà luật chữ không thấy) hoặc khớp cụm dự phòng → gửi ĐÚNG 1 ảnh, kể cả đã gửi trước đó
+  const shotByAi = aiIntent === "xin_anh" && photoLevel === "none" && !customerImages.length && !modelPhotoAsk && !blocksAiPhoto(allCurrent);
+  if (!sizeChartAsk && !phoneInMsg && aiIntent !== "tu_choi" && (shotByRule || shotByAi)) {
+    const askedId = parsed?.send_images?.product_id;
+    const cp = currentProduct || products.find((p) => String(p.id) === String(askedId)) || (products.length === 1 ? products[0] : null);
+    const labs = cp?.imageLabels || {};
+    const notChart = (u) => !/size|bảng|bang/i.test(labs[u] || "");
+    const toItems = (urls) => (urls || []).filter(Boolean).filter(notChart).map((url) => ({ url, label: labs[url] || "" }));
+    const sample = toItems(cp?.sampleImages);
+    const real = toItems(cp?.realImages);
+    const named = pickImagesByColorName([...sample, ...real], allCurrent);
+    const combined = catalogImageList(cp || {})[0];
+    let pick = [];
+    if (named.length) pick = named.slice(0, 1);
+    else if (!shotByRule && parsed?.send_images?.type === "real" && real.length) pick = real.slice(0, 1); // khách muốn xem cận vải
+    else if (combined) pick = [{ url: combined, label: "ảnh tổng hợp mẫu mã" }];
+    else pick = sample.slice(0, 2);
+    if (pick.length) {
+      imageItems = pick.map((x) => ({ url: x.url, title: x.label || "ảnh mẫu" }));
+      images = imageItems.map((x) => x.url);
+      imageNote = `📷 [Bot đã gửi ${images.length} ảnh của "${cp.name}": ${imageItems.map((x) => x.title).join(", ")}]`;
+      repeatInfo = null;
+      messages = messages.filter((m) => !/^\s*dạ(\s+vâng)?\s*ạ?[.!]?\s*$/i.test(String(m)));
+      if (!messages.length) {
+        const tn = ladderTone([]);
+        messages = [notesForbidPronouns(cp.notes) ? "Shop gửi mình ảnh mẫu ạ." : `${tn.tu.charAt(0).toUpperCase() + tn.tu.slice(1)} gửi ${tn.kh} ảnh mẫu ạ.`];
+      }
+      console.log(`Khách xin xem mẫu (${shotByRule ? "luật" : "AI hiểu"}) → gửi:`, imageItems.map((x) => x.title).join(", "));
+    }
+  }
+
   // Khách chỉ gửi ảnh (chụp màn hình màu mình chọn...) mà không xin xem ảnh → không gửi ảnh lại, bỏ câu hứa "gửi ảnh"; không còn gì để nói thì xác nhận ngắn
   if (unaskedImages && customerImages.length && !images.length && messages.length) {
     const photoPromise = /(gửi|gui)[^,.!?\n]{0,40}(ảnh|hình|anh|hinh)|xem (ảnh|hình|anh|hinh)/i;
@@ -2119,7 +2153,12 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   if (blockImages && !images.length && messages.length && !(unaskedImages && customerImages.length) && !(modelPhotoAsk && !hasRealPhotos) && !(repeatInfo && repeatInfo.allDropped)) {
     const dp = dropImagePromises(messages);
     if (dp.dropped.length) {
-      messages = dp.messages.length ? dp.messages : ["Dạ vâng ạ."];
+      // AI muốn gửi ảnh mà không gửi được → đừng trả lời cụt "Dạ vâng ạ", hỏi lại khách muốn xem gì
+      const wantedPhoto = !phoneInMsg && (aiIntent === "xin_anh" || parsed?.send_images || parsed?.send_catalog) && !blocksAiPhoto(allCurrent);
+      const tnAsk = ladderTone([]);
+      const who = notesForbidPronouns(currentProduct?.notes) ? "Mình" : tnAsk.kh.charAt(0).toUpperCase() + tnAsk.kh.slice(1);
+      const clarify = /váy/i.test(currentProduct?.name || "") ? `${who} muốn xem ảnh cả váy hay ảnh cận vải ạ?` : `${who} muốn xem ảnh nào ạ?`;
+      messages = dp.messages.length ? dp.messages : [wantedPhoto ? clarify : "Dạ vâng ạ."];
       console.log("Ảnh bị chặn → bỏ câu hứa gửi ảnh:", dp.dropped.join(" | "));
     }
   }
