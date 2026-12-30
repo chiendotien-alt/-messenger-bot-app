@@ -9,6 +9,7 @@ import { dropLaterBuy, laterBuyTurnNote } from "@/lib/laterBuy";
 import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColorName, photoAskLevel, imagesUnasked, asksAllColors, rememberedColorItems } from "@/lib/imageAsk";
 import { asksSizeChart, sizeChartImage, dropSizeChartPromise } from "@/lib/sizeChart";
 import { asksModelShot, blocksAiPhoto } from "@/lib/photoIntent";
+import { isOpeningWorry, isFirstTurnAfterOpening } from "@/lib/openingFollowAsk";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi, aiKeepsAdvice } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -553,7 +554,7 @@ async function processWebhookBody(body, startedAt) {
             // Chống hỏi lặp. Luật: câu hỏi LẤY THÔNG TIN (màu, size, SĐT, địa chỉ...) mà bot/shop ĐÃ hỏi rồi thì bỏ câu hỏi đó, vẫn gửi phần trả lời.
             // Lần đầu hỏi thì hỏi luôn. Hỏi lại khi khách chưa trả lời là việc của tin nhắn bồi (sau "Thời gian hỏi lại").
             // "Thời gian hỏi lại" = 0 → dùng luật cũ (so với N tin gần nhất). Tin chốt đơn (khách vừa đưa SĐT/địa chỉ) không bị cắt.
-            if (!reply.openingProductId && !reply.skipAskClean) {
+            if (!reply.openingProductId && !reply.skipAskClean && !(reply.openingFollowAsk && messages[i] === reply.openingFollowAsk)) {
               let cleaned = messages[i];
               if (askGapMs > 0) {
                 const [rows, recent] = await Promise.all([
@@ -2511,6 +2512,36 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       adviceConfirmAdded = true;
     }
   }
+  // TIN ĐẦU TIÊN SAU CÂU MỞ ĐẦU mà khách hỏi kiểu lo lắng → trả lời xong hỏi luôn 1 câu (ưu tiên màu vì câu mở đầu đã xin số đo)
+  let openingFollowAsk = "";
+  if (
+    attrMode && attrNow && currentProduct && !forcedSummary && !ladderSent && !basicSent && !gaveContactThisTurn && !badPhoneNow &&
+    (messages || []).length && !deferNow.defer && aiIntent !== "tu_choi" && aiIntent !== "do_du" && !attributesComplete(attrNow) &&
+    isOpeningWorry(attrCurrent) && isFirstTurnAfterOpening(history, openingMessages(currentProduct), attrCurrent, dotsToSpaces)
+  ) {
+    const colorItem = attrNow.list.find((x) => x.state === "missing" && /(^| )mau( |$)/.test(x.attr.key));
+    const gaveBody = attrNow.body?.height || attrNow.body?.weight;
+    const item = !gaveBody && colorItem ? colorItem : nextAttrToAsk(attrNow);
+    const recentB = history.filter((m) => m.from !== "customer").slice(-6).map((m) => m.text || "");
+    const pronounText = custTextNewest() + "\n" + recentB.slice().reverse().join("\n");
+    const alreadyAsks = messages.some((m) => /\?|(màu|size) nào\s*(ạ|nha|nhé)?\s*[.!]?\s*$/i.test(String(m)));
+    if (item && !alreadyAsks) {
+      if (item === colorItem && item.attr.values.length) {
+        const vals = item.attr.values.map((v) => v.toLowerCase());
+        const what = vals.length > 1 ? `${vals.slice(0, -1).join(", ")} và ${vals[vals.length - 1]}` : vals[0];
+        const tr = pronounsFrom(recentB.slice().reverse().join("\n"), custTextNewest());
+        openingFollowAsk = notesForbidPronouns(currentProduct.notes)
+          ? `Bên shop đang có màu ${what}, mình lấy màu nào ạ?`
+          : `Bên ${tr.tu} đang có màu ${what}, ${tr.kh} lấy màu nào ạ?`;
+      } else {
+        openingFollowAsk = buildAttrAsk(item, attrNow, { pronounText, avoid: recentB, neutral: notesForbidPronouns(currentProduct.notes) });
+      }
+      if (openingFollowAsk) {
+        messages = [...messages, openingFollowAsk];
+        console.log("Tin đầu sau câu mở đầu, khách đang lo lắng → hỏi luôn:", openingFollowAsk);
+      }
+    }
+  }
   // Câu báo số đo (trùng lựa chọn) đi TRƯỚC các tin còn lại của lượt này
   // Lỗi 05/12/2026: khách nói "cao 1m55 nặng 45kg, size S vừa k" → bot gửi 2 tin nói cùng một ý (tin báo số đo của hệ thống + tin AI tư vấn size/dài).
   // AI đã nói đúng giá trị theo số đo rồi thì bỏ câu báo của hệ thống, chỉ giữ tin AI.
@@ -2563,7 +2594,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     const khNew = notesForbidPronouns(currentProduct?.notes) ? "mình" : ladderTone(messages).kh;
     messages = [`Dạ vâng, em đổi sang size ${newSize} cho ${khNew} ạ`, ...messages.filter((m) => !/^\s*dạ(\s+vâng)?(\s+ạ)?[.!]*\s*$/iu.test(m))];
   }
-  return { messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: badPhoneAsked || deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || cadenceAskAdded || attrAskAfterContactAdded || adviceConfirmAdded || (gaveContactThisTurn && !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim()))), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
+  return { openingFollowAsk, messages, images, imageItems, imageNote, hasNotes: notesForbidPronouns(currentProduct?.notes), skipAskClean: badPhoneAsked || deferNow.defer || ladderSent || basicSent || forcedSummary || contactAskAdded || cadenceAskAdded || attrAskAfterContactAdded || adviceConfirmAdded || (gaveContactThisTurn && !!(parsed?.customer_info && (String(parsed.customer_info.phone || "").trim() || String(parsed.customer_info.address || "").trim()))), unblockTopics, knownTopics, systemOrder: ladderSent || basicSent || forcedSummary };
 }
 
 /** Nhờ AI viết lại tin trả lời, bắt buộc nói giá trị (chiều dài, size...) mà khách đã đưa đủ số đo nhưng tin nháp chưa nói. */
