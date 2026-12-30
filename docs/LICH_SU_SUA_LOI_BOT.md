@@ -875,3 +875,7 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 ## 73. Tin đầu sau câu mở đầu, khách hỏi kiểu lo lắng → trả lời rồi hỏi luôn (30/12/2026)
 - "Có đc ktra ko": bot chỉ trấn an, chủ shop phải nhắn tay câu hỏi màu.
 - Sửa: lib/openingFollowAsk.js + app/api/webhook/route.js. CHỈ tin đầu tiên sau mở đầu; ưu tiên hỏi màu; không hỏi khi "để xem đã"/từ chối. Test: tests/openingFollowAsk.test.mjs.
+
+## 74. Đã báo "dài 92cm" rồi mà khách hỏi chuyện khác bot lại chèn câu đó (30/12/2026)
+- Bước kiểm tra cuối chỉ nhìn tin đang soạn, không xem tin shop trước đó.
+- Sửa: lib/alreadyAdvised.js + app/api/webhook/route.js: shop đã báo đúng giá trị thì không nhắc lại, trừ khi khách đưa số đo hoặc hỏi lại. Test: tests/alreadyAdvised.test.mjs.

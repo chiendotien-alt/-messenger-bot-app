@@ -10,6 +10,7 @@ import { catalogAskByAi, dropImagePromises, customerAsksPhoto, pickImagesByColor
 import { asksSizeChart, sizeChartImage, dropSizeChartPromise } from "@/lib/sizeChart";
 import { asksModelShot, blocksAiPhoto } from "@/lib/photoIntent";
 import { isOpeningWorry, isFirstTurnAfterOpening } from "@/lib/openingFollowAsk";
+import { withoutAlreadyAdvised } from "@/lib/alreadyAdvised";
 import { normalizeIntent, photoGate, mergeIntent, goodbyeFromAi, aiKeepsAdvice } from "@/lib/intentLabel";
 import { acceptImageContact } from "@/lib/imageContact";
 import { repeatedConcerns, repeatConcernNote } from "@/lib/repeatConcern";
@@ -2214,7 +2215,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   if (attrMode && !images.length) {
     const due = measuredItems(attrNow).filter((x) => x.attr.values.length);
     const said = messages.join(" ");
-    const lacking = due.filter((x) => !advisedIn(x.attr, said));
+    let lacking = due.filter((x) => !advisedIn(x.attr, said));
     // Các tin khách lượt này theo đúng thứ tự khách nhắn (cũ → mới), ưu tiên bản AI đã sửa chính tả ("4ok" → "40kg")
     const customerSeq = rewriteTargets
       .map((t) => {
@@ -2234,6 +2235,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     const table = lacking.length
       ? [...sizeAdviceFor(attrs, attrNow, sizeMsgs(attrCurrentRule), attrCurrentRule), ...lengthAdviceFor(attrs, attrNow, sizeMsgs(attrCurrentRule), attrCurrentRule)]
       : [];
+    // Shop đã báo giá trị này ở tin trước và khách đang hỏi chuyện khác → không nhắc lại (lib/alreadyAdvised.js)
+    const stillDue = withoutAlreadyAdvised(lacking, { history, currentTexts: [...attrCurrent, ...customerSeq], table });
+    if (stillDue.length < lacking.length) console.log("Đã tư vấn ở tin trước → không nhắc lại:", lacking.filter((x) => !stillDue.includes(x)).map((x) => x.attr.name).join(", "));
+    lacking = stillDue;
     const fromTable = lacking.map((x) => table.find((t) => t.attr.name === x.attr.name));
     if (lacking.length && fromTable.every(Boolean)) {
       const neutral = notesForbidPronouns(currentProduct?.notes);
