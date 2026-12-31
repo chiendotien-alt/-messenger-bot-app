@@ -871,19 +871,3 @@ Giới hạn còn lại: (a) khách chọn màu bằng chữ trơn "đen" ngay t
 ## 72. "Xin mẫu em ơi", "Chụp cả váy xen dáng", "Xem lại dáng váy" chỉ được "Dạ vâng ạ" (30/12/2026)
 - Bộ lọc ảnh đòi có chữ ảnh/hình/xem... nên chặn, kể cả khi AI hiểu đúng.
 - Sửa: tin nhãn y_khach="xin_anh" của AI (gửi đúng 1 ảnh), thêm cụm dự phòng ở lib/photoIntent.js; không gửi được thì hỏi lại thay vì "Dạ vâng ạ". Test: tests/photoIntent.test.mjs.
-
-## 73. Tin đầu sau câu mở đầu, khách hỏi kiểu lo lắng → trả lời rồi hỏi luôn (30/12/2026)
-- "Có đc ktra ko": bot chỉ trấn an, chủ shop phải nhắn tay câu hỏi màu.
-- Sửa: lib/openingFollowAsk.js + app/api/webhook/route.js. CHỈ tin đầu tiên sau mở đầu; ưu tiên hỏi màu; không hỏi khi "để xem đã"/từ chối. Test: tests/openingFollowAsk.test.mjs.
-
-## 74. Đã báo "dài 92cm" rồi mà khách hỏi chuyện khác bot lại chèn câu đó (30/12/2026)
-- Bước kiểm tra cuối chỉ nhìn tin đang soạn, không xem tin shop trước đó.
-- Sửa: lib/alreadyAdvised.js + app/api/webhook/route.js: shop đã báo đúng giá trị thì không nhắc lại, trừ khi khách đưa số đo hoặc hỏi lại. Test: tests/alreadyAdvised.test.mjs.
-
-## 75. Tính nhầm váy "con gái mua rồi" thành 2 cái; lấy câu "chị gửi sđt địa chỉ dồi" làm địa chỉ (31/12/2026)
-- AI soát đơn (lib/orderCheck.js): đọc cả cuộc chat khi khách nói mua/số lượng/SĐT/địa chỉ; AI quyết định, code kiểm chứng; chưa chắc hoặc AI lỗi thì hỏi lại, không tự lên đơn. Tắt: ORDER_CHECK_AI=off.
-- Dự phòng không cần AI: lib/alreadyBought.js. Test: tests/orderCheck.test.mjs.
-
-## 76. Câu trả lời có "mẫu", "hoa nhí" bị xóa; bot tự viết "em đùa vui" (31/12/2026)
-- Bỏ dấu nên "mẫu"="màu", "nhí"="nhỉ" → tưởng hỏi lại màu. Sửa ở lib/replyDedupe.js (infoTopicsOf).
-- lib/noJoke.js: cắt câu tự nhận đùa + dặn AI không hiểu thì hỏi lại. Test: tests/noJoke.test.mjs.
