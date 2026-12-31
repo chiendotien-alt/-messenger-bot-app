@@ -101,6 +101,11 @@ import { analyzeDefer, dropAsksForDeferred } from "@/lib/laterStop";
 import { analyzeHesitation, hesitateNote, dropPushyClose } from "@/lib/hesitate";
 import { readOrder, savedItemsStillValid } from "@/lib/orderItems";
 import { auditOrder } from "@/lib/orderAudit";
+import { checkOrder, needsOrderCheck, stripFragments, orderCheckNote, applyOrderCheck, gateReply, isClosingReply } from "@/lib/orderCheck";
+import { isSentAlreadyRef } from "@/lib/alreadyBought";
+import { resolveAddress } from "@/lib/customerTurn";
+import { removeJokes, NO_JOKE_NOTE } from "@/lib/noJoke";
+import { getSql } from "@/lib/db";
 import { notifyOwner } from "@/lib/alert";
 import { logReading, alertConflict, saveItems, getSavedItems } from "@/lib/orderReading";
 import { notifyBotOffMessage, markHandled, runUnansweredWatch } from "@/lib/unanswered";
@@ -1060,7 +1065,40 @@ function isEchoOfShopReply(history, customerMessage) {
   return after.some((m) => (" " + normKey(m.text || "") + " ").includes(" " + key + " "));
 }
 
-async function generateReply(senderId, customerMessage, customerImages, settings, pageId, firstContact = false, hardDeadline = Date.now() + 50000) {
+// Bọc ngoài: lưu kết quả AI soát đơn và chặn chốt đơn khi chưa chắc (áp cho mọi đường trả lời bên trong)
+async function generateReply(senderId, ...args) {
+  const box = {};
+  const reply = await generateReplyCore(box, senderId, ...args);
+  const check = box.check;
+  if (reply?.messages) reply.messages = removeJokes(reply.messages);
+  if (!check || !reply) return reply;
+  // Bảng giá đếm ra số khác AI soát → coi là chưa chắc, không lên đơn
+  if (box.applied && box.ladderQty?.() && box.ladderQty() !== check.total) check.unsure.push("so_luong");
+  if (!check.failed) await saveOrderCheck(senderId, check, box.applied);
+  const shop = (box.history || []).filter((m) => m.from !== "customer").map((m) => String(m.text || ""));
+  const tone = pronounsFrom(shop.slice(-6).reverse().join("\n"), "");
+  const closing = isClosingReply(reply.messages, looksLikeOrderBlock);
+  const ruleRead = (box.status?.list || []).filter((x) => x.picked?.length).map((x) => `${x.attr.name.toLowerCase()} ${x.picked.join(" và ")}`).join(", ");
+  const gate = gateReply({ check, messages: reply.messages, lastShopTexts: shop.slice(-3), kh: tone.kh, tu: tone.tu, closing, ready: box.contactKnown, fallbackSummary: ruleRead });
+  if (!gate) return reply;
+  const who = (await getCustomerName(senderId).catch(() => "")) || "khách";
+  await notifyOwner(`order-check:${senderId}`, `⚠️ Đơn của ${who} chưa chắc (${check.failed ? "AI soát đơn lỗi" : check.unsure.join(", ")}). Bạn vào chat kiểm tra giúp.`, { gapMs: 10 * 60 * 1000 }).catch(() => {});
+  if (gate.repeat) return reply;
+  console.log("AI soát đơn chưa chắc → hỏi lại, chưa lên đơn:", gate.messages[0]);
+  return { ...reply, messages: gate.messages, ...(closing ? { images: [], imageItems: [], imageNote: "" } : {}), skipAskClean: true };
+}
+
+async function saveOrderCheck(senderId, check, applied) {
+  try {
+    const sql = await getSql();
+    const data = { orderSkip: check.skip, orderCheckQty: applied ? check.total : 0 };
+    await sql`UPDATE conversations SET info = COALESCE(info, '{}'::jsonb) || ${JSON.stringify(data)}::jsonb WHERE id = ${senderId}`;
+  } catch (e) {
+    console.error("Không lưu được kết quả soát đơn:", e.message);
+  }
+}
+
+async function generateReplyCore(box, senderId, customerMessage, customerImages, settings, pageId, firstContact = false, hardDeadline = Date.now() + 50000) {
   const fallback = { messages: [FALLBACK_TEXT], images: [], imageItems: [], imageNote: "" };
 
   // Chỉ lấy sản phẩm của đúng Page đang nhận tin (+ sản phẩm dùng chung cho mọi Page)
@@ -1262,7 +1300,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const attrs = productAttributes(currentProduct);
   const attrMode = attrs.length > 0;
   // (07/12/2026) khách gõ dính chữ bằng dấu chấm ("Chiều.cao.1m60.nang.51..em.lay.size.M") → đổi dấu chấm thành dấu cách cho các luật đọc được
-  const attrCurrent = [String(customerMessage || ""), ...(pendingMsgs || []).map((m) => (typeof m === "string" ? m : m?.text || ""))].map(dotsToSpaces).filter((t) => t.trim());
+  let attrCurrent = [String(customerMessage || ""), ...(pendingMsgs || []).map((m) => (typeof m === "string" ? m : m?.text || ""))].map(dotsToSpaces).filter((t) => t.trim());
   // CHỮ ĐỂ ĐỌC SỐ (số lượng / giá): tin có SĐT/địa chỉ → bỏ phần địa chỉ (số nhà "7/2c" không phải 2 cái); còn chữ số lạ thì nhờ AI soát (lib/contactScrub.js, tắt bằng CONTACT_SCRUB_AI=off)
   let attrCurrentNum = attrCurrent;
   try {
@@ -1273,11 +1311,39 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // Tin khách ở các lượt trước đã được AI dịch lại đúng chính tả (messages.text_norm) → luật đọc bản đó (xem lib/customerRewrite.js)
   const attrHistory = ruleRows(history.filter((m) => !(m.from === "customer" && attrCurrent.includes(dotsToSpaces(String(m.text || ""))))));
   // Các tin MỚI của khách lượt này: dặn AI viết lại đúng chính tả (trường khach_viet_lai) — id để lưu lại bản đã dịch
+  // Khách nhắn "chị gửi địa chỉ rồi" mà chưa lưu được địa chỉ → tìm lại địa chỉ thật trong các tin trước (kể cả khi AI lỗi)
+  if (attrCurrent.some(isSentAlreadyRef) && !String(customerInfo?.address || "").trim()) {
+    const found = resolveAddress(attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")));
+    const address = typeof found === "string" ? found.replace(/(?:\s+(?:em|e)?\s*(?:nhé|nha|ạ))+[.!]?$/iu, "") : "";
+    if (address) {
+      if (customerInfo) customerInfo.address = address;
+      await mergeCustomerInfo(senderId, { address }).catch((e) => console.error("Không lưu được địa chỉ tìm lại:", e.message));
+      console.log("Khách báo đã gửi → lấy lại địa chỉ ở tin trước:", address);
+    }
+  }
+  // AI SOÁT ĐƠN (lib/orderCheck.js): đọc cả cuộc chat trước khi chốt; đoạn "đã mua rồi" được cắt khỏi đầu vào của luật
+  let orderCheck = null;
+  const contactKnown = !!(String(customerInfo?.phone || "").trim() || phoneInTexts(attrCurrent)) && (!!String(customerInfo?.address || "").trim() || addressInTexts(attrCurrent, ""));
+  if (attrMode && process.env.ORDER_CHECK_AI !== "off" && hardDeadline - Date.now() > 25000 && needsOrderCheck(attrCurrent, contactKnown)) {
+    const chat = [...attrHistory, ...[...attrCurrent].reverse().map((t) => ({ from: "customer", text: t }))];
+    orderCheck = await checkOrder({ attrs, messages: chat, keys: apiKeys, log: console.log });
+    const skip = orderCheck.failed ? [] : orderCheck.skip;
+    if (skip.length) {
+      attrHistory.splice(0, attrHistory.length, ...attrHistory.map((m) => (m.from === "customer" ? { ...m, text: stripFragments(m.text, skip) } : m)));
+      attrCurrent = attrCurrent.map((t) => stripFragments(t, skip)).filter((t) => t.trim());
+      attrCurrentNum = attrCurrentNum.map((t) => stripFragments(t, skip)).filter((t) => String(t).trim());
+    }
+    box.check = orderCheck;
+    box.contactKnown = contactKnown;
+    box.history = history;
+  }
   const rewriteTargets = (pendingMsgs || []).map((m) => ({ id: m?.id ?? null, text: String(typeof m === "string" ? m : m?.text || "") })).filter((t) => t.text.trim());
   if (!rewriteTargets.length && String(customerMessage || "").trim()) rewriteTargets.push({ id: null, text: String(customerMessage) });
   const rewriteNote = rewriteTurnNote(rewriteTargets.map((t) => t.text));
   const attrBefore = attrMode ? attributeStatus(attrs, attrHistory, [], customerInfo?.variant) : null;
   const attrNow = attrMode ? attributeStatus(attrs, attrHistory, attrCurrent, customerInfo?.variant) : null;
+  if (orderCheck && applyOrderCheck(attrs, attrNow, orderCheck, applyItemsToStatus)) box.applied = true;
+  if (attrMode) box.status = attrNow;
   // Khách đang CÂN NHẮC / lo lắng chuyện khác ("để mình hỏi chồng đã", "lăn tăn chất lượng"...) → không ép chốt, không xin SĐT/địa chỉ
   let hesitateNow = analyzeHesitation(attrCurrent); // sau khi AI trả lời có thể đổi theo nhãn y_khach (mergeIntent)
   if (hesitateNow.hesitating) console.log("Khách đang cân nhắc/lo lắng (" + hesitateNow.kind + "):", hesitateNow.quote);
@@ -1305,7 +1371,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // KHÁCH NÓI "đẹp thì mua thêm màu trắng" / "nhận về ưng mới mua thêm" = chưa đặt, không ghi vào đơn (lib/laterBuy.js)
   const laterBuyNote = laterBuyTurnNote(attrCurrent);
   if (laterBuyNote) console.log("Khách nói mua thêm CÓ ĐIỀU KIỆN / để sau → không ghi vào đơn:", attrCurrent.map((t) => dropLaterBuy(t) === String(t) ? "" : String(t)).filter(Boolean).join(" | "));
-  const attrNote = (attrMode ? attributeTurnNote(currentProduct, attrNow, { hold: hesitateNow.hesitating, haveContact: haveContactNow }) : "") + sizeNote + laterBuyNote;
+  const attrNote = (attrMode ? attributeTurnNote(currentProduct, attrNow, { hold: hesitateNow.hesitating, haveContact: haveContactNow }) : "") + sizeNote + laterBuyNote + orderCheckNote(orderCheck) + NO_JOKE_NOTE;
   if (attrMode) console.log("---- Thuộc tính:", attrNow.list.map((x) => `${x.attr.name}=${x.state}${x.picked.length ? "(" + x.picked.join("+") + ")" : ""}${x.undecided?.length ? "(đang phân vân: " + x.undecided.join("/") + ")" : ""}`).join(" | "));
 
   // BẢNG GIÁ MẶC CẢ: sản phẩm có bảng → HỆ THỐNG tính giá của lượt này (đồng ý / hạ nấc / giữ), bot chỉ nói đúng con số hệ thống đưa
@@ -1331,7 +1397,9 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   const qtyHintNow =
     customerQtyHint([...attrCurrentNum].reverse().concat(attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")).reverse()).map((t) => dropLaterBuy(t)), currentProduct) ||
     qtyFromReplies([...attrHistory, ...[...attrCurrentNum].reverse().map((t) => ({ from: "customer", text: dropLaterBuy(String(t || "")) }))]);
-  let sumDetail = attrMode ? summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1) : null; // chi tiết ghép tin tóm tắt (size, chiều dài, từng màu x số lượng)
+  if (box.applied && ladderCtx) ladderCtx = { ...ladderCtx, qtyGuess: false };
+  box.ladderQty = () => ladderCtx?.qty;
+  let sumDetail = attrMode ? summaryDetail(attrNow, (box.applied && orderCheck.total) || ladderCtx?.qty || qtyHintNow || 1) : null; // chi tiết ghép tin tóm tắt (size, chiều dài, từng màu x số lượng)
   // Các tin của KHÁCH (mới nhất trước) để đọc xem khách tự xưng "chị" hay "anh"
   const custTextNewest = () =>
     [...currentTexts].reverse().concat((history || []).filter((m) => m.from === "customer").map((m) => m.text || "").reverse()).join("\n");
@@ -1494,6 +1562,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     attrKeepOpts = { aiKeepsAdvice: true };
     const measuredBefore = measuredItems(attrNow).length;
     Object.assign(attrNow, attributeStatus(attrs, attrHistory, attrCurrent, customerInfo?.variant, attrKeepOpts));
+    if (box.applied) applyOrderCheck(attrs, attrNow, orderCheck, applyItemsToStatus);
     if (measuredItems(attrNow).length !== measuredBefore) {
       console.log(`---- AI ghi nhãn "${aiIntent}" (khách không đổi / từ chối tư vấn) nhưng luật thấy lời từ chối mềm → tin AI, giữ size / chiều dài đã tư vấn`);
     }
@@ -1545,8 +1614,10 @@ async function generateReply(senderId, customerMessage, customerImages, settings
       console.log("AI dịch lại chính tả khách:", rewrites.map((r) => `"${r.orig}" → "${r.norm}"`).join(" | "));
       await Promise.all(rewrites.filter((r) => r.id).map((r) => setMessageNorm(r.id, r.norm).catch((e) => console.error("Lỗi lưu bản dịch chính tả (bỏ qua):", e.message))));
       attrCurrentRule = applyRewritesToTexts(attrCurrent, rewrites, rewriteTargets);
+      if (orderCheck?.skip?.length) attrCurrentRule = attrCurrentRule.map((t) => stripFragments(t, orderCheck.skip)).filter((t) => String(t).trim());
       if (attrMode && attrNow) {
         Object.assign(attrNow, attributeStatus(attrs, attrHistory, attrCurrentRule, customerInfo?.variant, attrKeepOpts));
+        if (box.applied) applyOrderCheck(attrs, attrNow, orderCheck, applyItemsToStatus);
         console.log("---- Thuộc tính (sau khi dịch lại chính tả):", attrNow.list.map((x) => `${x.attr.name}=${x.state}${x.picked.length ? "(" + x.picked.join("+") + ")" : ""}`).join(" | "));
       } else {
         // Sản phẩm không có bảng thuộc tính: chỉ cần bỏ câu xin lại chiều cao / cân nặng khách đã đưa
@@ -1594,7 +1665,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
     const recentCust = [...attrHistory.filter((m) => m.from === "customer").slice(-4).map((m) => String(m.text || "")), ...attrCurrentRule];
     const fixedAttrs = reconcileWithReply(attrNow, { replyTexts: [...recentBot, ...messages], customerTexts: recentCust });
     if (fixedAttrs.length) {
-      sumDetail = summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1);
+      sumDetail = summaryDetail(attrNow, (box.applied && orderCheck.total) || ladderCtx?.qty || qtyHintNow || 1);
       console.log("Đối chiếu tin AI: bổ sung lựa chọn khách mà bộ nhận diện bỏ sót:", fixedAttrs.map((f) => `${f.name}=${f.value}`).join(", "));
     }
     // ĐỐI CHIẾU SỐ ĐO: AI nhắc lại "chị cao 1m62 nặng 58kg" VÀ tin khách có đúng các con số đó, nhưng bộ nhận diện luật không hiểu cách khách viết
@@ -1622,7 +1693,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // ĐỌC ĐƠN = AI + HỆ THỐNG (không hỏi lại khách): AI ghi danh sách món (order_items) → hệ thống kiểm từng giá trị rồi đối chiếu với cách đọc bằng luật.
   //   giống nhau → dùng | AI đọc được thêm điều luật bỏ sót → dùng bản AI | mâu thuẫn → dùng bản hệ thống + báo chủ shop | AI ghi sai → bỏ bản AI
   let reading = null;
-  if (attrMode && attrNow) {
+  if (attrMode && attrNow && !box.applied) { // AI soát đơn đã quyết định thì không đọc đè lại
     try {
       // bỏ vế "mua thêm có điều kiện" (lib/laterBuy.js) để AI ghi màu đó vào đơn thì bị loại ("khách không hề nhắc")
       const custTexts = [...attrHistory.filter((m) => m.from === "customer").map((m) => String(m.text || "")), ...[...attrCurrentRule].reverse()].map((t) => dropLaterBuy(t)).filter((t) => String(t).trim());
@@ -1661,7 +1732,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
             console.error("Lỗi tính lại bảng giá sau khi đọc đơn:", e.message);
           }
         }
-        sumDetail = summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1);
+        sumDetail = summaryDetail(attrNow, (box.applied && orderCheck.total) || ladderCtx?.qty || qtyHintNow || 1);
       } else if (reading.verdict !== "none") {
         console.log(`Đọc đơn [${reading.verdict}]`, reading.notes.join("; "));
       }
@@ -1699,12 +1770,19 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   }
 
   // AI SOÁT ĐƠN (lib/orderAudit.js): khách đã có SĐT + địa chỉ mà luật còn báo thiếu → nhờ AI tìm bằng chứng, code kiểm chứng rồi mới chốt
+  // Địa chỉ: câu "gửi rồi / ở trên" không phải địa chỉ; địa chỉ AI soát đơn đã kiểm chứng thì ghi đè
+  if (verified?.address && isSentAlreadyRef(verified.address)) delete verified.address;
+  if (orderCheck && !orderCheck.failed && orderCheck.address) {
+    verified = { ...(verified || {}), address: orderCheck.address };
+    await mergeCustomerInfo(senderId, { address: orderCheck.address }).catch((e) => console.error("Không lưu được địa chỉ AI soát:", e.message));
+  }
+
   const hasContact = haveContactNow || !!(String(verified?.phone || "").trim() && String(verified?.address || "").trim());
   if (attrMode && attrNow && hasContact && !deferNow.defer && !hesitateNow.hesitating) {
     try {
       const chat = [...attrHistory, ...[...attrCurrentRule].reverse().map((t) => ({ from: "customer", text: String(t || "") }))];
       const audited = await auditOrder({ attrs, status: attrNow, messages: chat, keys: apiKeys, hardDeadline, log: console.log });
-      if (audited.length) sumDetail = summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1);
+      if (audited.length) sumDetail = summaryDetail(attrNow, (box.applied && orderCheck.total) || ladderCtx?.qty || qtyHintNow || 1);
     } catch (e) {
       console.error("Lỗi AI soát đơn (bỏ qua):", e.message);
     }
@@ -1793,7 +1871,7 @@ async function generateReply(senderId, customerMessage, customerImages, settings
   // Lỗi 04/12/2026: bảng đơn chỉ có "size 2XL, SL:1", thiếu màu + chiều dài. Nguyên nhân: sumDetail được tính 1 lần từ bản đọc luật của tin khách GỐC
   // (còn gõ sai chính tả: "dài 75 cm", "ban 1 vay") — sau đó AI dịch lại chính tả / đối chiếu / đọc đơn làm attrNow đủ cả 3 mục nhưng sumDetail vẫn là bản cũ.
   // → tính lại từ attrNow CUỐI CÙNG ngay trước khi ghép bảng đơn (idempotent: nhánh đọc đơn ở trên cũng tính bằng đúng công thức này).
-  if (attrMode && attrNow) sumDetail = summaryDetail(attrNow, ladderCtx?.qty || qtyHintNow || 1);
+  if (attrMode && attrNow) sumDetail = summaryDetail(attrNow, (box.applied && orderCheck.total) || ladderCtx?.qty || qtyHintNow || 1);
   let ladderReady = false;
   let ladderSummary = "";
   if (ladderCtx) {
